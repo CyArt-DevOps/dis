@@ -26,7 +26,8 @@ export interface MemberDto {
   status: string;
   verificationStatus: string;
   updatedAt: string;
-  leadership: Leadership;
+  /** null = unknown (the member is not in the bot's member cache): EMS keeps what it had, never demotes. */
+  leadership: Leadership | null;
 }
 
 /**
@@ -138,7 +139,7 @@ export function memberDto(
     verificationStatus: string;
     updatedAt: Date;
   },
-  leadership: Leadership
+  leadership: Leadership | null
 ): MemberDto {
   return {
     id: m.id,

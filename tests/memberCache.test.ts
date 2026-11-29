@@ -33,3 +33,20 @@ describe("memberCache", () => {
     expect([0, 1, 2, 5, 20].map(mod.warmDelayMs)).toEqual([30_000, 60_000, 120_000, 600_000, 600_000]);
   });
 });
+
+describe("rewarmMemberCache (2026-11-28 outage)", () => {
+  it("marks the cache not ready and fetches everyone again", async () => {
+    let resolve!: () => void;
+    const fetch = vi.fn().mockResolvedValueOnce(undefined).mockImplementationOnce(() => new Promise<void>((r) => { resolve = r; }));
+    const guild = { members: { fetch } } as never;
+    await mod.warmMemberCache(guild);
+    expect(mod.membersReady()).toBe(true);
+    expect(mod.rewarmMemberCache(guild, "shardReady")).toBe(true);
+    expect(mod.membersReady()).toBe(false); // /v1/members 503s while re-fetching
+    expect(mod.rewarmMemberCache(guild, "guildAvailable")).toBe(false); // already warming
+    expect(fetch).toHaveBeenCalledTimes(2);
+    resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mod.membersReady()).toBe(true);
+  });
+});

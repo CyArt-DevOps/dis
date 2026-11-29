@@ -101,6 +101,13 @@ describe("v1Router", () => {
     const [m] = (await (await fetch(`${base}/members`, { headers: auth })).json()) as { leadership: unknown }[];
     expect(m!.leadership).toEqual({ teamLeadOf: [], coLeadOf: [], podRepOf: [{ project: "alpha", module: 1, pod: 1 }] });
   });
+  it("a member missing from the cache reports leadership null (unknown), a cached one with no lead role []", async () => {
+    memberFindMany.mockResolvedValue([row, { ...row, id: "u2" }]);
+    guild = { members: { cache: { get: (id: string) => (id === "u2" ? { roles: { cache: { map: () => [] } } } : undefined) } } };
+    const ms = (await (await fetch(`${base}/members`, { headers: auth })).json()) as { id: string; leadership: unknown }[];
+    expect(ms.find((m) => m.id === row.id)!.leadership).toBeNull();
+    expect(ms.find((m) => m.id === "u2")!.leadership).toEqual({ teamLeadOf: [], coLeadOf: [], podRepOf: [] });
+  });
   it("nulls module and pod when the project no longer exists", async () => {
     memberFindMany.mockResolvedValue([{ ...row, project: "Gone" }]);
     guild = { members: { cache: { get: () => undefined } } };

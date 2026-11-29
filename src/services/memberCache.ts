@@ -7,6 +7,7 @@ import { logger } from "../core/logger.js";
  * EMS never sees every lead as a non-lead.
  */
 let ready = false;
+let warming = false;
 let timer: NodeJS.Timeout | null = null;
 
 export function markMembersReady(): void {
@@ -17,6 +18,7 @@ export function membersReady(): boolean {
 }
 export function resetMemberCacheForTests(): void {
   ready = false;
+  warming = false;
   if (timer) clearTimeout(timer);
   timer = null;
 }
@@ -27,8 +29,10 @@ export function warmDelayMs(failures: number): number {
 }
 
 export async function warmMemberCache(guild: Guild, failures = 0): Promise<void> {
+  warming = true;
   try {
     await guild.members.fetch();
+    warming = false;
     markMembersReady();
   } catch (err) {
     const delay = warmDelayMs(failures);
@@ -36,4 +40,20 @@ export async function warmMemberCache(guild: Guild, failures = 0): Promise<void>
     timer = setTimeout(() => void warmMemberCache(guild, failures + 1), delay);
     timer.unref();
   }
+}
+
+/**
+ * After a gateway reconnect with a new session (shardReady) or the guild coming back (guildAvailable) the member
+ * cache may have lost people, and a lost lead would look like a non-lead (2026-11-28: every Team Lead and Pod Rep
+ * was ended in EMS). Mark the cache not ready (/v1/members answers 503 meanwhile) and fetch everyone again.
+ * No-op while a warm-up is already running.
+ */
+export function rewarmMemberCache(guild: Guild, reason: string): boolean {
+  if (warming) return false;
+  ready = false;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  logger.info({ reason }, "Re-fetching guild members after reconnect");
+  void warmMemberCache(guild);
+  return true;
 }

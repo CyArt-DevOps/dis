@@ -23,7 +23,7 @@ import { tenureHandlers } from "./interactions/tenure.js";
 import { ensureTenureAnnouncement } from "./services/tenure.js";
 import { startMonthlySummary, stopMonthlySummary } from "./services/monthlySummary.js";
 import { startOutbox, stopOutbox } from "./services/emsOutbox.js";
-import { warmMemberCache } from "./services/memberCache.js";
+import { warmMemberCache, rewarmMemberCache } from "./services/memberCache.js";
 import { verificationHandlers } from "./interactions/verification.js";
 import { emsLinkHandlers } from "./interactions/emsLink.js";
 import { rosterLinkHandlers } from "./interactions/rosterLink.js";
@@ -129,6 +129,16 @@ async function main() {
         const guild = client.guilds.cache.get(env.DISCORD_GUILD_ID);
         if (guild)
             void warmMemberCache(guild);
+        // Later reconnects (new gateway session, guild back from an outage) can leave the member cache short: re-fetch.
+        client.on(Events.ShardReady, () => {
+            const g = client.guilds.cache.get(env.DISCORD_GUILD_ID);
+            if (g)
+                rewarmMemberCache(g, "shardReady");
+        });
+        client.on(Events.GuildAvailable, (g) => {
+            if (g.id === env.DISCORD_GUILD_ID)
+                rewarmMemberCache(g, "guildAvailable");
+        });
         startTicketArchiveSweep(client);
         startScheduledMessages(client);
         void startDashboard();

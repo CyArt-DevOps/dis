@@ -71,10 +71,12 @@ v1Router.get("/members", async (req, res) => {
         orderBy: { updatedAt: "asc" },
     });
     res.json(rows.map((m) => {
-        const names = guild.members.cache.get(m.id)?.roles.cache.map((r) => r.name) ?? [];
+        // A member missing from the cache (left the server, or the cache lost them after a gateway reconnect) has
+        // unknown roles: report leadership null so EMS keeps its rows. [] would demote every lead (2026-11-28 outage).
+        const cached = guild.members.cache.get(m.id);
         // Module/pod only mean something under a project EMS knows; drop them with it.
         const project = projectKeyOf(m.project, org.projects);
-        return memberDto({ ...m, project, module: project ? m.module : null, pod: project ? m.pod : null }, leadershipFromRoleNames(names, org.projects));
+        return memberDto({ ...m, project, module: project ? m.module : null, pod: project ? m.pod : null }, cached ? leadershipFromRoleNames(cached.roles.cache.map((r) => r.name), org.projects) : null);
     }));
 });
 v1Router.get("/org", (_req, res) => {
