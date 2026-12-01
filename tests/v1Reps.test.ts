@@ -116,15 +116,19 @@ describe("POST /api/v1/reps", () => {
     expect(res.status).not.toBe(200);
     expect(names(old)).toContain("CyBreach M1 P1 Representative");
   });
-  it("400 on a bad body; 422 unknown pod / not in the server / rep role missing; 503 bot offline", async () => {
+  it("400 on a bad body; 422 unknown pod / not in the server; missing rep role created; 503 bot offline", async () => {
     addMember(A);
     expect((await send("POST", { ...assign, discordUserId: "x" })).status).toBe(400);
     let res = await send("POST", { ...assign, podNum: 9 });
     expect([res.status, (await res.json()).error]).toEqual([422, "unknown_pod"]);
     res = await send("POST", { ...assign, discordUserId: "999999999999999999" });
     expect([res.status, (await res.json()).error]).toEqual([422, "not_in_guild"]);
+    // 2026-12-01: a missing rep role is created on first use; near Discord's role limit it is still refused (tests/podRep.test.ts).
+    const g = guild as unknown as { roles: { cache: Map<string, { id: string; name: string }>; create?: unknown } };
+    g.roles.create = vi.fn(async ({ name }: { name: string }) => { const r = { id: "made", name }; g.roles.cache.set(r.id, r); return r; });
     res = await send("POST", { ...assign, moduleNum: 2, podNum: 2 });
-    expect([res.status, (await res.json()).error]).toEqual([422, "rep_role_missing"]);
+    expect(res.status).toBe(200);
+    expect(g.roles.create).toHaveBeenCalledWith(expect.objectContaining({ name: "CyBreach M2 P2 Representative" }));
     guild = null;
     expect((await send("POST", assign)).status).toBe(503);
   });

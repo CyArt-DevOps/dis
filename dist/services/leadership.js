@@ -88,14 +88,22 @@ export function podRepHolders(guild, projectKey, moduleNum, podNum, exceptId) {
  * holds it and `replace` is not set; with `replace` the old holders lose the rep role last, so a failed add never
  * leaves the pod without a rep.
  */
+/** Discord allows 250 roles per server; leave room for the roles /setup and staff still need. */
+export const ROLE_CAP = 245;
+/** The pod's "<Project> M<m> P<n> Representative" role, made like /setup makes it (aqua, no permissions). */
+async function createRepRole(guild, name) {
+    if (guild.roles.cache.size >= ROLE_CAP) {
+        throw new Error(`Rep role missing and the server is near Discord's 250-role limit — ${name} was not created`);
+    }
+    return guild.roles.create({ name, color: 0x1abc9c, permissions: [], mentionable: false, reason: "Pod Representative assigned (role created on first use)" });
+}
 export async function assignPodRep(args) {
     const p = findProject(args.projectKey);
     if (!p || args.moduleNum < 1 || args.moduleNum > p.modules || args.podNum < 1 || args.podNum > p.podsPerModule)
         throw new Error(`${p ? p.name : args.projectKey} has no pod M${args.moduleNum} P${args.podNum}`);
     const guild = args.member.guild;
-    const repRole = findRoleCi(guild, roleNames.podRep(p, args.moduleNum, args.podNum));
-    if (!repRole)
-        throw new Error("Rep role missing — run /setup");
+    // 2026-12-01: /setup only made rep roles for some projects — create this pod's role the first time a rep is assigned.
+    const repRole = findRoleCi(guild, roleNames.podRep(p, args.moduleNum, args.podNum)) ?? (await createRepRole(guild, roleNames.podRep(p, args.moduleNum, args.podNum)));
     const holders = podRepHolders(guild, p.key, args.moduleNum, args.podNum, args.member.id);
     if (holders.length && !args.replace)
         throw new PodHasRepError(holders, `${p.name} M${args.moduleNum} P${args.podNum}`);

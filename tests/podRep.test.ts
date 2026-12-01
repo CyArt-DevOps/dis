@@ -68,10 +68,24 @@ describe("assignPodRep", () => {
     expect(postLog).toHaveBeenCalledTimes(1);
     expect(postLog).toHaveBeenCalledWith(expect.anything(), "audit", expect.anything());
   });
-  it("throws before adding anything when the rep role is missing (I1)", async () => {
-    const m = fakeMember("u1");
+  it("creates the pod's rep role on first use when /setup never made it (2026-12-01)", async () => {
+    const g = fakeGuild();
+    const created: Role = { id: "new", name: "CyBreach M2 P2 Representative" };
+    (g.roles as unknown as { create: unknown }).create = vi.fn(async () => { g.roles.cache.set(created.id, created); return created; });
+    const m = fakeMember("u1", [], roleList, g);
+    const applied = await assignPodRep({ member: m as never, projectKey: "cybreach", moduleNum: 2, podNum: 2, actor });
+    expect((g.roles as unknown as { create: ReturnType<typeof vi.fn> }).create).toHaveBeenCalledWith(expect.objectContaining({ name: "CyBreach M2 P2 Representative", permissions: [] }));
+    expect(applied[0]).toBe("CyBreach M2 P2 Representative");
+    expect(m.roles.add).toHaveBeenCalledWith(created, expect.any(String));
+  });
+
+  it("near the 250-role limit it throws before adding anything (I1)", async () => {
+    const many = Array.from({ length: 245 }, (_, i) => ({ id: `x${i}`, name: `Filler ${i}` }));
+    const g = fakeGuild([...roleList, ...many]);
+    (g.roles as unknown as { create: unknown }).create = vi.fn();
+    const m = fakeMember("u1", [], [...roleList, ...many], g);
     await expect(assignPodRep({ member: m as never, projectKey: "cybreach", moduleNum: 2, podNum: 2, actor }))
-      .rejects.toThrow(/Rep role missing — run \/setup/);
+      .rejects.toThrow(/Rep role missing and the server is near Discord's 250-role limit/);
     expect(m.roles.add).not.toHaveBeenCalled();
     expect(postLog).not.toHaveBeenCalled();
   });
