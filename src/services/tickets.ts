@@ -26,6 +26,7 @@ import { isFounder } from "../lib/rbac.js";
 
 import { ticketTypeToOffice } from "./meeting.js";
 import { baseTicketsCategory, pruneEmptyOverflow, ticketsCategoryWithRoom } from "./ticketCategory.js";
+import { findGhostTickets } from "./ticketGhosts.js";
 
 export const TICKET_IDS = {
   open: "ticket:open",
@@ -230,6 +231,17 @@ function controlRow(ticketId: number, typeKey: string) {
 
 export const MAX_OPEN_TICKETS_PER_USER = 3;
 
+/** true = exists, false = Discord says unknown channel, null = couldn't tell. */
+async function channelState(guild: Guild, channelId: string): Promise<boolean | null> {
+  try {
+    return !!(await guild.channels.fetch(channelId));
+  } catch (e) {
+    const code = (e as { code?: number; status?: number }).code;
+    const status = (e as { status?: number }).status;
+    return code === 10003 || status === 404 ? false : null;
+  }
+}
+
 export async function createTicket(
   guild: Guild,
   opener: GuildMember,
@@ -242,13 +254,28 @@ export async function createTicket(
   if (!category) throw new Error("TICKETS category missing. Run /setup.");
 
   // Anti-spam: cap how many tickets one person can have open at once.
-  const openCount = await prisma.ticket.count({
-    where: {
-      guildId: guild.id,
-      openerId: opener.id,
-      status: { in: ["open", "claimed"] },
-    },
+  const openWhere = {
+    guildId: guild.id,
+    openerId: opener.id,
+    status: { in: ["open", "claimed"] },
+  };
+  const openRows = await prisma.ticket.findMany({
+    where: openWhere,
+    select: { id: true, channelId: true, createdAt: true },
   });
+  let openCount = openRows.length;
+  if (openCount >= MAX_OPEN_TICKETS_PER_USER) {
+    // Before refusing, close tickets whose channel never got made or was deleted.
+    const ghosts = await findGhostTickets(openRows, (id) => channelState(guild, id));
+    if (ghosts.length) {
+      await prisma.ticket.updateMany({
+        where: { ...openWhere, id: { in: ghosts } },
+        data: { status: "closed", closedAt: new Date() },
+      });
+      logger.warn({ opener: opener.id, tickets: ghosts }, "Closed ghost tickets (no channel)");
+      openCount -= ghosts.length;
+    }
+  }
   if (openCount >= MAX_OPEN_TICKETS_PER_USER) {
     throw new Error(
       `You already have ${openCount} open ticket(s). Please close one before opening another.`
@@ -266,6 +293,11 @@ export async function createTicket(
       status: "open",
     },
   });
+  // If the channel can't be made, drop the row so it never counts as open.
+  const dropRow = () =>
+    prisma.ticket.delete({ where: { id: row.id } }).catch((e: unknown) =>
+      logger.warn({ err: e, ticket: row.id }, "Could not remove failed ticket row")
+    );
 
   const overwrites: OverwriteResolvable[] = [
     { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
@@ -292,18 +324,30 @@ export async function createTicket(
       });
   }
 
-  const channel = await guild.channels.create({
-    name: `ticket-${row.id}`,
-    type: ChannelType.GuildText,
-    parent: category.id,
-    permissionOverwrites: overwrites,
-    topic: `Ticket #${row.id} · ${type.label} · opener ${opener.id}`,
-  });
+  let channel: TextChannel;
+  try {
+    channel = await guild.channels.create({
+      name: `ticket-${row.id}`,
+      type: ChannelType.GuildText,
+      parent: category.id,
+      permissionOverwrites: overwrites,
+      topic: `Ticket #${row.id} · ${type.label} · opener ${opener.id}`,
+    });
+  } catch (e) {
+    await dropRow();
+    throw e;
+  }
 
-  await prisma.ticket.update({
-    where: { id: row.id },
-    data: { channelId: channel.id },
-  });
+  try {
+    await prisma.ticket.update({
+      where: { id: row.id },
+      data: { channelId: channel.id },
+    });
+  } catch (e) {
+    await channel.delete("Ticket row could not be saved").catch(() => undefined);
+    await dropRow();
+    throw e;
+  }
 
   const embed = new EmbedBuilder()
     .setTitle(`Ticket #${row.id} · ${type.label}`)
