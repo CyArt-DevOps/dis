@@ -17,6 +17,7 @@ import { listMessageBackups, resolveMessageBackup } from "../services/messageBac
 import { HrAuthError, activeHrNames, changeOwnPassword, hrName, requireHr, verifyHr } from "../services/hrUsers.js";
 import { clearInsightsCache } from "../services/insights.js";
 import { prisma } from "../core/db.js";
+import { memberEmail } from "../services/memberEmail.js";
 import { shiftDayKey, tzDateKey, tzName } from "../lib/time.js";
 import { dashboardHtml } from "./page.js";
 import { v1Router } from "./v1/router.js";
@@ -283,6 +284,17 @@ app.post("/api/warnings/:id/send", jsonBody, sameOrigin, requireHr, action((req)
 app.post("/api/warnings/:id/dismiss", jsonBody, sameOrigin, requireHr, action((req) => dismissWarning(Number(req.params.id), guildOf(req), hrName(req))));
 app.post("/api/warnings/:id/revoke", jsonBody, sameOrigin, requireHr, action((req) => revokeWarning(Number(req.params.id), guildOf(req), hrName(req), req.body?.reason)));
 app.post("/api/warnings/:id/notes", jsonBody, sameOrigin, requireHr, action((req) => addWarningNote(Number(req.params.id), guildOf(req), hrName(req), req.body ?? {})));
+/** Member email (portal / roster from EMS, else Tenure form). Personal data, so HR token only. */
+app.post("/api/profile/:id/email", jsonBody, sameOrigin, requireHr, async (req, res) => {
+    const userId = String(req.params.id);
+    if (!/^\d{15,25}$/.test(userId)) {
+        res.status(400).json({ error: "Invalid member id." });
+        return;
+    }
+    const out = await memberEmail(userId, async (id) => (await prisma.tenureCompletion.findUnique({ where: { userId: id }, select: { email: true } }))?.email ?? null);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(out);
+});
 /** Official PDF report on the letterhead, signed off by the verified HR member. */
 app.post("/api/profile/:id/report", jsonBody, sameOrigin, requireHr, async (req, res) => {
     const userId = String(req.params.id);

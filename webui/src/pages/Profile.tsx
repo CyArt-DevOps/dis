@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ago,
   dateOf,
@@ -18,7 +18,7 @@ import { Legend, VIOLATION_META } from "../components/status";
 import { DailyHours, JoinTimeline } from "../components/charts";
 import { LeaveDialog } from "../components/LeaveDialog";
 import { ProfileWarnings } from "../components/ProfileWarnings";
-import { useHrDownload, useHrPost } from "../lib/hr";
+import { useHr, useHrDownload, useHrPost } from "../lib/hr";
 import {
   Avatar,
   Badge,
@@ -238,6 +238,7 @@ export function ProfilePage({
               <Detail label="Registered" value={dateOf(ins?.details.registrationDate ?? null)} />
               <Detail label="Tracked since" value={ins?.details.trackedFrom ? dayLabel(ins.details.trackedFrom, { day: "numeric", month: "short", year: "numeric" }) : "—"} />
               <Detail label="Last seen" value={data.live ? "Now" : data.lastSeenAt ? new Date(data.lastSeenAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Never"} />
+              <EmailDetail key={m.userId} userId={m.userId} />
             </dl>
           </div>
         </div>
@@ -513,6 +514,77 @@ export function ProfilePage({
           {toast.text}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+const EMAIL_SOURCE: Record<string, string> = {
+  portal: "portal login",
+  roster: "roster form",
+  tenure: "tenure form",
+};
+
+/**
+ * Email is personal data: it loads only after HR verification (like the Tenure list), straight away when
+ * this tab is already verified. Keyed by userId by the caller, so one person's email never shows on another.
+ */
+function EmailDetail({ userId }: { userId: string }) {
+  const { session } = useHr();
+  const hp = useHrPost();
+  const [state, setState] = useState<
+    | { kind: "idle" }
+    | { kind: "loading" }
+    | { kind: "done"; email: string | null; source: string | null; emsUnavailable?: boolean }
+    | { kind: "error"; text: string }
+  >({ kind: "idle" });
+
+  const load = async () => {
+    setState({ kind: "loading" });
+    try {
+      const r = await hp<{ email: string | null; source: string | null; emsUnavailable?: boolean }>(
+        `/api/profile/${encodeURIComponent(userId)}/email`,
+        {},
+        "View member email"
+      );
+      setState({ kind: "done", ...r });
+    } catch (e) {
+      setState({ kind: "error", text: (e as Error).message });
+    }
+  };
+
+  useEffect(() => {
+    if (session && state.kind === "idle") void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  let value: ReactNode;
+  if (state.kind === "done") {
+    value = state.email ? (
+      <span className="flex min-w-0 items-center gap-2">
+        <a href={`mailto:${state.email}`} className="truncate hover:underline" title={state.email}>
+          {state.email}
+        </a>
+        {state.source ? <span className="shrink-0 text-[11px] font-normal text-dim">({EMAIL_SOURCE[state.source] ?? state.source})</span> : null}
+      </span>
+    ) : (
+      <span className="text-muted">{state.emsUnavailable ? "Not found (EMS unreachable)" : "Not on record"}</span>
+    );
+  } else if (state.kind === "loading") {
+    value = <span className="text-muted">Loading…</span>;
+  } else {
+    value = (
+      <span className="flex items-center gap-2">
+        <button type="button" onClick={() => void load()} className="text-info hover:underline">
+          Show email
+        </button>
+        {state.kind === "error" ? <span className="truncate text-[11px] font-normal text-bad">{state.text}</span> : null}
+      </span>
+    );
+  }
+  return (
+    <div className="col-span-2 min-w-0 bg-panel-2 px-3.5 py-2.5 sm:col-span-3 lg:col-span-5">
+      <dt className="text-[11px] text-dim">Email</dt>
+      <dd className="mt-0.5 text-sm font-medium">{value}</dd>
     </div>
   );
 }
