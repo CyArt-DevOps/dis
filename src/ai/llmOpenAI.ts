@@ -20,6 +20,10 @@ export class OpenAICompatibleProvider implements LlmProvider {
 
   async complete<T>(req: LlmRequest<T>): Promise<LlmResult<T>> {
     const model = modelFor(this.cfg, req.tier);
+    // /chat/completions takes images only. Never drop a PDF silently: the caller
+    // treats this as "no model" and hands the document to a person.
+    const unsupported = (req.images ?? []).find((i) => !i.mediaType.startsWith("image/"));
+    if (unsupported) throw new LlmUnavailableError(`${unsupported.mediaType} is not supported by the OpenAI-compatible endpoint.`);
     const userContent: unknown[] = (req.images ?? [])
       .filter((i) => i.mediaType.startsWith("image/"))
       .map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.base64}` } }));

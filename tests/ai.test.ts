@@ -57,6 +57,9 @@ describe("OpenAICompatibleProvider (mocked fetch)", () => {
       vi.unstubAllGlobals();
     }
   });
+  it("refuses PDFs instead of dropping them", async () => {
+    await expect(new OpenAICompatibleProvider(cfg).complete({ system: "s", user: "u", images: [{ mediaType: "application/pdf", base64: "QQ==" }] })).rejects.toBeInstanceOf(LlmUnavailableError);
+  });
   it("maps 401 to LlmUnavailableError and bad JSON to data=null", async () => {
     vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
     try {
