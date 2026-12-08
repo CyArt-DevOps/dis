@@ -275,12 +275,14 @@ async function reviewCertificate(req: LeaveInput, days: string[], llm: LlmProvid
   trail.push(`certificate: medical=${c.isMedicalCertificate} name=${c.nameMatches} covers=${c.coversFrom}..${c.coversTo} doctor=${!!c.doctorOrClinic} reg=${!!c.registrationNumber}`);
   if (!c.legible) return retryOrReject(req, policy, trail, reasonChecked, "The certificate is not legible.");
   if (!c.isMedicalCertificate) return retryOrReject(req, policy, trail, reasonChecked, "The uploaded file is not a medical certificate.");
-  if (c.nameMatches === "no") return retryOrReject(req, policy, trail, reasonChecked, "The name on the certificate does not match yours.");
+  if (req.internName) {
+    if (c.nameMatches === "no") return retryOrReject(req, policy, trail, reasonChecked, "The name on the certificate does not match yours.");
+    if (c.nameMatches === "unclear") return retryOrReject(req, policy, trail, reasonChecked, "Your name is not clearly visible on the certificate.");
+  } else trail.push("name not checked (no intern name supplied)");
   if (!c.doctorOrClinic || !c.registrationNumber) return retryOrReject(req, policy, trail, reasonChecked, "The certificate must show the doctor or clinic and a registration number.");
   const covered = days.filter((d) => (!c!.coversFrom || d >= c!.coversFrom) && (!c!.coversTo || d <= c!.coversTo));
   if (!c.coversFrom && !c.coversTo) return retryOrReject(req, policy, trail, reasonChecked, "The certificate does not show the dates of rest advised.");
   if (covered.length < days.length) return retryOrReject(req, policy, trail, reasonChecked, `The certificate covers ${c.coversFrom} to ${c.coversTo}, not all of your leave dates.`);
-  if (c.nameMatches === "unclear") trail.push("name unclear — accepted on other fields");
   return done("approve", "Sick leave approved; your medical certificate was accepted. Get well soon.", trail, reasonChecked);
 }
 

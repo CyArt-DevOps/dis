@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { NoLlm, extractJson, type LlmProvider, type LlmRequest, type LlmResult } from "../src/ai/llm.js";
+import { describe, expect, it, vi } from "vitest";
+import * as z from "zod/v4";
+import { LlmUnavailableError, NoLlm, extractJson, type LlmProvider, type LlmRequest, type LlmResult } from "../src/ai/llm.js";
+import { OpenAICompatibleProvider } from "../src/ai/llmOpenAI.js";
 import { Bm25, KnowledgeBase, chunkMarkdown, rrf, tokenize } from "../src/ai/rag.js";
 import { classifyByRules, handleTicket, TEMPLATES } from "../src/ai/ticketAgent.js";
 import { decideLeave, istDate, noticeDays, usedThisMonth, workingDays, type LeaveInput } from "../src/ai/leaveDecider.js";
@@ -30,6 +32,45 @@ describe("llm helpers", () => {
   it("extractJson handles fenced and bare JSON", () => {
     expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(extractJson('text {"b":2} tail')).toEqual({ b: 2 });
+  });
+});
+
+describe("OpenAICompatibleProvider (mocked fetch)", () => {
+  const cfg = { provider: "openai-compatible" as const, model: "m-default", fastModel: "m-fast", visionModel: "m-vision", baseUrl: "http://llm.test/v1/", apiKey: "k" };
+  const Out = z.object({ category: z.string() });
+  it("sends model tier, schema and images; parses the reply", async () => {
+    let seen: { url: string; body: any; auth?: string } | null = null;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      seen = { url, body: JSON.parse(String(init.body)), auth: (init.headers as Record<string, string>).authorization };
+      return new Response(JSON.stringify({ model: "m-fast", choices: [{ message: { content: '```json\n{"category":"refund"}\n```' } }], usage: { prompt_tokens: 5, completion_tokens: 3 } }), { status: 200 });
+    });
+    try {
+      const p = new OpenAICompatibleProvider(cfg);
+      const r = await p.complete({ system: "s", user: "u", schema: Out, tier: "fast", images: [{ mediaType: "image/png", base64: "QQ==" }] });
+      expect(r.data).toEqual({ category: "refund" });
+      expect(seen!.url).toBe("http://llm.test/v1/chat/completions");
+      expect(seen!.auth).toBe("Bearer k");
+      expect(seen!.body.model).toBe("m-fast");
+      expect(seen!.body.response_format.type).toBe("json_schema");
+      expect(seen!.body.messages[1].content[0].image_url.url).toBe("data:image/png;base64,QQ==");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("maps 401 to LlmUnavailableError and bad JSON to data=null", async () => {
+    vi.stubGlobal("fetch", async () => new Response("no", { status: 401 }));
+    try {
+      await expect(new OpenAICompatibleProvider(cfg).complete({ system: "s", user: "u" })).rejects.toBeInstanceOf(LlmUnavailableError);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ choices: [{ message: { content: "not json" } }] }), { status: 200 }));
+    try {
+      const r = await new OpenAICompatibleProvider(cfg).complete({ system: "s", user: "u", schema: Out });
+      expect(r.data).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -80,7 +121,25 @@ describe("handleTicket", () => {
     expect(d).toMatchObject({ category: "ems_access", action: "redirect", reply: TEMPLATES.ems_access });
   });
   it("EMS follow-up after self-service failed → Manager", async () => {
-    const d = await handleTicket({ subject: "EMS login", messages: ["help", "tried /reset-password, still error"] }, { kb, llm: new NoLlm() });
+    const first = await handleTicket({ subject: "EMS login", messages: ["help", "please reply"] }, { kb, llm: new NoLlm() });
+    expect(first.action).toBe("redirect");
+    const d = await handleTicket({ subject: "EMS login", messages: ["help"], followUps: ["tried /reset-password, still error"] }, { kb, llm: new NoLlm() });
+    expect(d).toMatchObject({ action: "escalate", escalateTo: "manager" });
+  });
+  it("clock-in problems go straight to the Manager", async () => {
+    const d = await handleTicket({ subject: "Issue with Clocking In on EMS Portal", messages: [] }, { kb, llm: new NoLlm() });
+    expect(d).toMatchObject({ action: "escalate", escalateTo: "manager" });
+  });
+  it("pasted password gets a warning", async () => {
+    const d = await handleTicket({ subject: "EMS Password Reset", messages: ["password: Abc@1234"] }, { kb, llm: new NoLlm() });
+    expect(d.reply).toMatch(/never share your password/);
+  });
+  it("marked absent despite leave → Manager, not leave redirect", async () => {
+    const d = await handleTicket({ subject: "I am marked absent on leave", messages: [] }, { kb, llm: new NoLlm() });
+    expect(d).toMatchObject({ category: "leave", escalateTo: "manager" });
+  });
+  it("certificate questionnaire answered → escalate", async () => {
+    const d = await handleTicket({ subject: "Completion certificate", messages: [], followUps: ["Joined 1 Aug, SOC, handover yes, demo yes"] }, { kb, llm: new NoLlm() });
     expect(d).toMatchObject({ action: "escalate", escalateTo: "manager" });
   });
   it("certificate asks the questionnaire first", async () => {
@@ -181,6 +240,11 @@ describe("decideLeave", () => {
     const noReg = { ...cert, registrationNumber: "" };
     expect((await decideLeave(base, [], { llm: new FakeLlm([fits, noReg]) })).outcome).toBe("ask_document");
     expect((await decideLeave({ ...base, documentAttempts: 2 }, [], { llm: new FakeLlm([fits, noReg]) })).outcome).toBe("reject");
+    const unclear = { ...cert, nameMatches: "unclear" };
+    expect((await decideLeave({ ...base, internName: "Asha" }, [], { llm: new FakeLlm([fits, unclear]) })).outcome).toBe("ask_document");
+    const noName = await decideLeave(base, [], { llm: new FakeLlm([fits, unclear]) });
+    expect(noName.outcome).toBe("approve");
+    expect(noName.trail.join(" ")).toMatch(/name not checked/);
   });
   it("certificate without a model → exception", async () => {
     const d = await decideLeave(leave({ type: "sick", endAt: at("2026-12-10"), document: { mediaType: "image/png", base64: "A" } }), [], { llm: new NoLlm() });

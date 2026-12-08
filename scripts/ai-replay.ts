@@ -6,7 +6,8 @@
  *   npx tsx scripts/ai-replay.ts --tx <dir of ticket-N.txt> --since 2026-11-09 --out report.md
  *
  * Uses whatever AI_PROVIDER is configured (none → rules only).
- * The report contains no usernames or Discord ids.
+ * The report has no usernames or Discord ids, but ticket subjects and leave
+ * reasons can name people and carry health details: keep it local, never publish.
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -187,6 +188,14 @@ async function main() {
     `Generated ${new Date().toISOString()} · provider: **${llm.name}** · knowledge base: ${kb.chunks.length} chunks. Read-only: nothing was sent to interns, Discord or the database.`,
     ``,
   ];
+  out.push(
+    "**Read these numbers as coverage, not accuracy.**",
+    "",
+    "- **Ticket text is partial.** Transcripts drop the opener's description, so the bot sees mostly the subject line. \"Handled\" means a fixed reply fired; whether it was the right reply was spot-checked by hand, not scored.",
+    "- **No leave documents were available.** Certificates and timetables were never stored, so every exam leave and every multi-day sick leave ends in `ask_document` here.",
+    `- **No reason or document check ran here** unless an AI provider was configured (this run: ${llm.name}). Agreement with HR therefore covers only the rule-decidable subset.`,
+    ""
+  );
   await replayTickets(kb, out);
   await replayLeaves(out);
   writeFileSync(OUT, out.join("\n"));
