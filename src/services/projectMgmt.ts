@@ -20,6 +20,7 @@ import { pickProjectMembers, type SkippedMember } from "../lib/projectMembers.js
 import { isStaff } from "../lib/rbac.js";
 import { enqueueEventStrict } from "./emsOutbox.js";
 import { integrationEnabled } from "./emsClient.js";
+import { closeTicketsOf } from "./tickets.js";
 
 /** Choice lists in slash commands are baked at registration — refresh them. */
 async function refreshCommands(): Promise<void> {
@@ -53,7 +54,7 @@ function categoryNamesOf(p: ProjectDef): string[] {
 }
 
 /** Exact role names bootstrap creates for a project. Deterministic order. */
-function roleNamesOf(p: ProjectDef): string[] {
+export function roleNamesOf(p: ProjectDef): string[] {
   const names = [p.name, roleNames.projectTeamLead(p), roleNames.projectCoLead(p)];
   for (let m = 1; m <= p.modules; m++) {
     names.push(roleNames.module(p, m));
@@ -237,6 +238,8 @@ export interface DissolveResult {
   kicked: string[];
   skipped: SkippedMember[];
   kickFailed: { tag: string; error: string }[];
+  /** Open tickets of the kicked members, closed by the bot (archived, deleted after 8 h). */
+  tickets: { closed: number; failed: number };
   /** Whether EMS was told (it then archives the project and blocks the kicked interns). */
   ems: EmsNotice;
 }
@@ -376,6 +379,11 @@ async function runDissolve(guild: Guild, key: string, opts: DissolveOptions): Pr
       })
       .catch((err) => logger.error({ err, project: key }, "Could not mark kicked members former"));
   }
+  // Their tickets go too: closed with a transcript, archived, auto-deleted after 8 h. Never stops the dissolve.
+  const tickets = await closeTicketsOf(guild, kickedIds).catch((err) => {
+    logger.error({ err, project: key }, "Could not close kicked members' tickets");
+    return { closed: 0, failed: -1 };
+  });
   const ems = await notifyEms({ key: p.key, name: p.name, memberIds: kickedIds, dissolvedAt: new Date().toISOString() });
   membersRecord.ems = ems;
   if (membersFile) safeWriteFile(membersFile, membersRecord);
@@ -424,6 +432,7 @@ async function runDissolve(guild: Guild, key: string, opts: DissolveOptions): Pr
     kicked,
     skipped: pick.skipped,
     kickFailed,
+    tickets,
     ems,
   };
 }

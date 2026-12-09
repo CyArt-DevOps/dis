@@ -237,7 +237,10 @@ export const project: SlashCommand = {
       const name = basename(result.messagesFile);
       const size = (result.messagesBytes / (1024 * 1024)).toFixed(1);
       const lost = result.imageFailures ? ` ${result.imageFailures} image(s) could not be downloaded and are listed by name only.` : "";
-      const people = memberSummary(result.kicked, result.skipped, result.kickFailed);
+      const t = result.tickets;
+      const people =
+        memberSummary(result.kicked, result.skipped, result.kickFailed) +
+        (t.failed < 0 ? " Could not close their tickets." : t.closed || t.failed ? ` Closed ${t.closed} ticket(s)${t.failed ? `, ${t.failed} failed` : ""}.` : "");
       const emsLine =
         result.ems === "queued"
           ? " EMS will archive the project for 4 months and block the kicked interns' logins."

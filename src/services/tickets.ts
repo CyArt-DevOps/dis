@@ -480,6 +480,35 @@ export async function closeTicket(
   }
 }
 
+/**
+ * Close every open/claimed ticket these members opened (they left: project dissolved).
+ * Closed by the bot, so the usual transcript + archive + 8 h delete applies. One failure never stops the rest.
+ */
+export async function closeTicketsOf(
+  guild: Guild,
+  openerIds: string[]
+): Promise<{ closed: number; failed: number }> {
+  if (!openerIds.length) return { closed: 0, failed: 0 };
+  const open = await prisma.ticket.findMany({
+    where: { guildId: guild.id, openerId: { in: openerIds }, status: { not: "closed" } },
+    select: { id: true },
+  });
+  if (!open.length) return { closed: 0, failed: 0 };
+  const me = guild.members.me ?? (await guild.members.fetchMe());
+  let closed = 0;
+  let failed = 0;
+  for (const t of open) {
+    try {
+      await closeTicket(guild, t.id, me);
+      closed++;
+    } catch (err) {
+      failed++;
+      logger.warn({ err, ticketId: t.id }, "Could not close a former member's ticket");
+    }
+  }
+  return { closed, failed };
+}
+
 /** Reopen an archived ticket: restore opener access, move back to TICKETS, mark open. */
 export async function reopenTicket(
   guild: Guild,

@@ -15,6 +15,7 @@ import { pickProjectMembers } from "../lib/projectMembers.js";
 import { isStaff } from "../lib/rbac.js";
 import { enqueueEventStrict } from "./emsOutbox.js";
 import { integrationEnabled } from "./emsClient.js";
+import { closeTicketsOf } from "./tickets.js";
 /** Choice lists in slash commands are baked at registration — refresh them. */
 async function refreshCommands() {
     await syncGuildCommands().catch((err) => logger.warn({ err }, "Slash command re-sync failed — run `npm run register` manually"));
@@ -43,7 +44,7 @@ function categoryNamesOf(p) {
     return [...base, ...base.map((n) => `ARCH-${n}`.slice(0, 100))];
 }
 /** Exact role names bootstrap creates for a project. Deterministic order. */
-function roleNamesOf(p) {
+export function roleNamesOf(p) {
     const names = [p.name, roleNames.projectTeamLead(p), roleNames.projectCoLead(p)];
     for (let m = 1; m <= p.modules; m++) {
         names.push(roleNames.module(p, m));
@@ -301,6 +302,11 @@ async function runDissolve(guild, key, opts) {
         })
             .catch((err) => logger.error({ err, project: key }, "Could not mark kicked members former"));
     }
+    // Their tickets go too: closed with a transcript, archived, auto-deleted after 8 h. Never stops the dissolve.
+    const tickets = await closeTicketsOf(guild, kickedIds).catch((err) => {
+        logger.error({ err, project: key }, "Could not close kicked members' tickets");
+        return { closed: 0, failed: -1 };
+    });
     const ems = await notifyEms({ key: p.key, name: p.name, memberIds: kickedIds, dissolvedAt: new Date().toISOString() });
     membersRecord.ems = ems;
     if (membersFile)
@@ -344,6 +350,7 @@ async function runDissolve(guild, key, opts) {
         kicked,
         skipped: pick.skipped,
         kickFailed,
+        tickets,
         ems,
     };
 }
