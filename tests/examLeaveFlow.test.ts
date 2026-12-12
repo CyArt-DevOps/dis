@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NoLlm } from "../src/ai/llm.js";
 import { decideLeave, declineMessage, type LeaveInput } from "../src/ai/leaveDecider.js";
-import { hasLetterhead, isGenericTimetable, matchSubjects, parseSubjects, timetableRows } from "../src/ai/leaveDocRules.js";
+import { hasLetterhead, isGenericTimetable, matchSubjects, officialProof, parseSubjects, timetableRows } from "../src/ai/leaveDocRules.js";
 
 // Exam leave as a conversation (user 2026-12-13): official timetable on letterhead; a common timetable asks
 // for subjects; requested days that are not exam days → offer the exam days (Agree / Disagree); kind declines.
@@ -33,6 +33,20 @@ describe("timetable reading", () => {
   });
 });
 
+describe("official copy (user 2026-12-13: letterhead, signature, portal or official email)", () => {
+  it("accepts a cropped photo naming the university further down, a signed copy, a portal screenshot and an official email", () => {
+    expect(officialProof(ocr("Date Subject\n15/12/2026 Machine Learning\n16/12/2026 Data Mining\n17/12/2026 Cloud Computing\n18/12/2026 Compilers\n21/12/2026 Networks\n22/12/2026 Security\nGautam Buddha University"))).toBe("institution");
+    expect(officialProof(ocr("Exam Time Table\n15/12/2026 Machine Learning\n17/12/2026 Cloud Computing\nSd/-\nRegistrar"))).toBe("signature");
+    expect(officialProof(ocr("1:56\nVIT Bhopal - VTOP\nvtop.vitbhopal.ac.in\nExam Schedule\n15-12-2026 CSE3001"))).toBe("portal");
+    expect(officialProof(ocr("From: exams@abc.ac.in\nSubject: End term schedule\n15/12/2026 Machine Learning"))).toBe("portal");
+    expect(officialProof(ocr("From: Exam Office\nTo: students\nSubject: Schedule\n15/12/2026 Machine Learning"))).toBe("email");
+  });
+  it("a bare table with none of these is still asked for again", () => {
+    expect(officialProof(ocr(NO_HEAD))).toBeNull();
+    expect(officialProof(ocr("Date : 23.11.2026\nExam Time Table\n15/12/2026 Machine Learning"))).toBeNull();
+  });
+});
+
 describe("exam leave conversation", () => {
   it("no timetable → asks for the official one on letterhead", async () => {
     const d = await decideLeave(exam({ document: undefined }), [], { llm: new NoLlm() });
@@ -44,10 +58,10 @@ describe("exam leave conversation", () => {
     expect(d.outcome).toBe("approve");
     expect(d.approvedDays).toEqual(["2026-12-17"]);
   });
-  it("no university name at the top → asks for the official copy", async () => {
+  it("no sign that it is official → asks for the official copy (letterhead, signed, portal or email)", async () => {
     const d = await run(NO_HEAD);
     expect(d.outcome).toBe("ask_document");
-    expect(d.message).toMatch(/letterhead/);
+    expect(d.message).toMatch(/letterhead.*signed or stamped.*student portal.*official email/);
   });
   it("common timetable → asks for subjects and keeps the read; with subjects → their exam days", async () => {
     const ask = await run(COMMON);

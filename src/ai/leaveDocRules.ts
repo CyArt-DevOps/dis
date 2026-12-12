@@ -201,6 +201,25 @@ export function hasLetterhead(o: OcrText, headLines = 6): boolean {
   return INSTITUTION.test(head);
 }
 
+const SIGNED = /\b(signature|signed|sd\/-|authori[sz]ed\s+signatory|controller\s+of\s+exam\w*|c\.?o\.?e\.?|registrar|dean|principal|director|h\.?o\.?d\.?|head\s+of\s+(the\s+)?department|exam(ination)?\s+(cell|section|department)|seal|stamp)\b/i;
+const PORTAL = /\b(vtop|portal|erp|student\s+(login|corner|dashboard)|logout|my\s+dashboard|exam\s+schedule)\b|[a-z0-9-]+\.(ac\.in|edu(\.in)?)\b/i;
+// an email: its From and Subject headers together, or an address on an academic domain ("Date :" alone is common on timetables)
+const isEmail = (t: string) => (/\bfrom\s*:/i.test(t) && /\bsubject\s*:/i.test(t)) || /@[a-z0-9-]+(\.[a-z0-9-]+)*\.(ac\.in|edu(\.in)?)\b/i.test(t);
+
+/**
+ * Proof that the timetable is official (user 2026-12-13): the institution's name anywhere on it (letterhead,
+ * also on a cropped photo), a signature / authority (Controller of Examinations, Registrar, HOD, stamp …),
+ * the student portal, or an official email. Returns what was found, or null.
+ */
+export function officialProof(o: OcrText): "letterhead" | "institution" | "signature" | "portal" | "email" | null {
+  if (hasLetterhead(o)) return "letterhead";
+  if (INSTITUTION.test(o.text)) return "institution";
+  if (SIGNED.test(o.text)) return "signature";
+  if (PORTAL.test(o.text)) return "portal";
+  if (isEmail(o.text)) return "email";
+  return null;
+}
+
 export interface TimetableRow { date: string; subject: string; line: string }
 
 const DAY_NAMES = /\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day|nesday|rsday|urday|sday)?\b\.?/gi;

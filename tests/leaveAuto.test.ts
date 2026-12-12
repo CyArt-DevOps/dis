@@ -122,6 +122,29 @@ describe("autoReviewLeave", () => {
     expect(announce).not.toHaveBeenCalled();
   });
 
+  it("tries every document in the ticket: an unreadable newer photo does not hide the real timetable", async () => {
+    const files = [
+      { url: "http://x/photo.jpg", contentType: "image/jpeg", size: 10, name: "photo.jpg" },
+      { url: "http://x/datesheet.pdf", contentType: "application/pdf", size: 10, name: "datesheet.pdf" },
+    ];
+    const messages = new Map([
+      ["m2", { author: { id: "u1" }, createdTimestamp: 2, attachments: new Map([["a", files[0]]]) }],
+      ["m1", { author: { id: "u1" }, createdTimestamp: 1, attachments: new Map([["b", files[1]]]) }],
+    ]);
+    Object.assign(channel, { messages: { fetch: vi.fn(async () => messages) } });
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (u) => new Response(String(u).endsWith(".pdf") ? "PDF" : "JPG"));
+    review.mockImplementation(async (req: { document?: { base64: string } }) =>
+      Buffer.from(req.document!.base64, "base64").toString() === "PDF"
+        ? decision("approve", "ok", { approvedDays: ["2026-12-17"] })
+        : decision("ask_document", "not a timetable"));
+    decideRow.mockResolvedValue({ userId: "u1", status: "approved" });
+    await autoReviewLeave(guild, 2, { review, lookForDocument: true });
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(decideRow).toHaveBeenCalledWith(2, true, "bot", ["2026-12-17"]);
+    fetchMock.mockRestore();
+    delete (channel as { messages?: unknown }).messages;
+  });
+
   it("skips requests that are no longer pending, and never throws", async () => {
     leaveFindUnique.mockResolvedValueOnce({ ...pending, status: "approved" });
     expect(await autoReviewLeave(guild, 2, { review })).toBeNull();

@@ -1,7 +1,7 @@
 import * as z from "zod/v4";
 import { getLlm, LlmUnavailableError, type LlmImage, type LlmProvider } from "./llm.js";
 import { LiteParseOcr, type OcrReader, type OcrText } from "./ocr.js";
-import { hasLetterhead, isGenericTimetable, matchSubjects, readCertificate, readTimetable, timetableRows, type CertificateFields, type TimetableFields } from "./leaveDocRules.js";
+import { isGenericTimetable, officialProof, matchSubjects, readCertificate, readTimetable, timetableRows, type CertificateFields, type TimetableFields } from "./leaveDocRules.js";
 
 /**
  * AI leave reviewer (PLAN §5 D2): decides a dis LeaveRequest the way HR would,
@@ -292,7 +292,7 @@ export async function decideLeave(
     return reviewCertificate(req, days, ocr, policy, trail, reasonChecked);
   }
   if (req.type === "exam") {
-    if (!req.document && !req.documentText) return done("ask_document", "Thank you for your request. To approve exam leave, please upload your **official exam timetable** in this channel: the one issued by your university or college, with its name (letterhead) at the top. A clear photo or a PDF works.", [...trail, "timetable required"], reasonChecked);
+    if (!req.document && !req.documentText) return done("ask_document", "Thank you for your request. To approve exam leave, please upload your **official exam timetable** in this channel: the one from your university or college (with its letterhead, or signed or stamped), a screenshot from your student portal, or the official email. A clear photo or a PDF works.", [...trail, "timetable required"], reasonChecked);
     return reviewTimetable(req, days, ocr, policy, trail, reasonChecked);
   }
   return done("approve", `${LABEL[req.type][0]!.toUpperCase()}${LABEL[req.type].slice(1)} approved.`, [...trail, "within rules"], reasonChecked);
@@ -361,11 +361,12 @@ async function reviewTimetable(req: LeaveInput, days: string[], ocr: OcrReader, 
   const keep = (d: LeaveDecision): LeaveDecision => ({ ...d, documentText: text });
   if (!t.legible) return retryOrException(req, policy, trail, reasonChecked, "We could not read the timetable clearly.");
   if (!t.isExamTimetable) return retryOrException(req, policy, trail, reasonChecked, "The file you uploaded does not look like an exam timetable.");
-  // 1. Official copy: the university / college name at the top (letterhead).
-  if (!hasLetterhead(text)) {
-    trail.push("no letterhead");
+  // 1. Official copy: letterhead / institution name, a signature or stamp, the student portal, or an official email.
+  const proof = officialProof(text);
+  trail.push(`official: ${proof ?? "none"}`);
+  if (!proof) {
     return retryOrException(req, policy, trail, reasonChecked,
-      "We need the official exam timetable issued by your university or college, with its name (letterhead) at the top. The copy you uploaded does not show it.");
+      "We need an official copy of your exam timetable: one that shows your university or college name (letterhead), or is signed or stamped, or a screenshot from your student portal, or the official email you received. The copy you uploaded does not show any of these.");
   }
   if (t.examDates.length === 0) return retryOrException(req, policy, trail, reasonChecked, "We could not find any exam dates on the timetable.");
   // 2. Which dates are this intern's exams: a common timetable for several branches needs their subjects.
