@@ -7,6 +7,7 @@ import { logger } from "../../core/logger.js";
 import { botClient, botGuild } from "../../core/botClient.js";
 import { dmPaused, pauseDms } from "../../services/notify.js";
 import { getAutoWarn, setAutoWarn } from "../../services/autoWarn.js";
+import { removeMemberForEms, revokeAllWarnings, WarningError } from "../../services/warnings.js";
 
 /**
  * Strictness ladder endpoints for EMS (Phase 4 §8), mounted on /api/v1 behind the
@@ -163,7 +164,7 @@ ladderRouter.post("/warns", json, async (req, res) => {
         kind: b.kind,
         status: "sent",
         sentAt: new Date(),
-        issuedBy: b.issuedBy ?? "EMS strictness ladder",
+        issuedBy: b.issuedBy ?? "EMS warnings",
         reason: b.reason,
         externalUid: b.uid,
       },
@@ -191,4 +192,37 @@ ladderRouter.delete("/warns/:uid", json, async (req, res) => {
     data: { warnId: w.id, author: "EMS", body: parsed.data.reason ?? "Revoked in EMS (strike excused or voided).", kind: "revoke", notified: false },
   });
   return res.json(warnOut(row));
+});
+
+const removeSchema = z.object({ reason: z.string().trim().min(5).max(1000) });
+const revokeAllSchema = z.object({ reason: z.string().trim().min(3).max(1000) });
+
+/**
+ * EMS ended this person's internship (terminated / absconded): remove them from the server.
+ *   200 { removed, alreadyGone }       removed now, or no longer in the server (idempotent)
+ *   422 not_removable { message }      the bot cannot kick them (role above the bot, owner …)
+ *   503 bot_offline                     retry later
+ */
+ladderRouter.post("/members/:discordUserId/remove", json, async (req, res) => {
+  const id = discordId.safeParse(req.params.discordUserId);
+  if (!id.success) return fail(res, 400, "invalid", "discordUserId must be a Discord id.");
+  const parsed = removeSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return invalid(res, parsed.error);
+  if (!botGuild(env.DISCORD_GUILD_ID)) return fail(res, 503, "bot_offline", "The bot is offline; try again later.");
+  try {
+    const r = await removeMemberForEms(env.DISCORD_GUILD_ID, id.data, parsed.data.reason, "EMS");
+    if (!r.removed) return fail(res, 422, "not_removable", r.error ?? "The member could not be removed.");
+    return res.json({ removed: true, alreadyGone: r.alreadyGone });
+  } catch (err) {
+    if (err instanceof WarningError) return fail(res, 503, "bot_offline", err.message);
+    throw err;
+  }
+});
+
+/** Fresh start: withdraw every warning the bot issued or drafted itself. 200 { revoked, dismissed }. */
+ladderRouter.post("/warns/revoke-all", json, async (req, res) => {
+  const parsed = revokeAllSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return invalid(res, parsed.error);
+  const r = await revokeAllWarnings(env.DISCORD_GUILD_ID, "EMS fresh start", parsed.data.reason);
+  return res.json(r);
 });

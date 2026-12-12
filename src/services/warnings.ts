@@ -597,3 +597,84 @@ export async function addWarningNote(
   await prisma.warnNote.create({ data: { warnId: id, author: by, body, kind: "note", notified } });
   return { notified };
 }
+
+// ------------------------------------------------- removal and fresh start from EMS
+
+/**
+ * EMS removed this person (internship terminated or absconded) and asks the bot to take them
+ * off the server. EMS has already decided, so there is no warning count check here.
+ * Idempotent: a person who is no longer in the server counts as removed, and a second call
+ * after a successful kick records nothing new.
+ */
+export async function removeMemberForEms(
+  guildId: string,
+  userId: string,
+  reason: string,
+  by = "EMS"
+): Promise<{ removed: boolean; alreadyGone: boolean; error: string | null }> {
+  const guild = botGuild(guildId);
+  if (!guild) throw new WarningError("The bot isn't connected in this process, so members can't be removed.");
+  const done = await prisma.termination.findFirst({ where: { guildId, userId, kicked: true, by: { startsWith: "EMS" } } });
+  const gm = await guild.members.fetch(userId).catch(() => null);
+  if (!gm) {
+    if (!done) {
+      await prisma.termination.create({
+        data: { guildId, userId, fullName: null, reason, warnIds: null, by: by.slice(0, 80), kicked: true, error: "Not in the server (already gone)." },
+      });
+    }
+    return { removed: true, alreadyGone: true, error: null };
+  }
+  if (!gm.kickable) {
+    const error = "Bot lacks permission or role position to remove this member.";
+    await prisma.termination.create({ data: { guildId, userId, fullName: null, reason, warnIds: null, by: by.slice(0, 80), kicked: false, error } });
+    return { removed: false, alreadyGone: false, error };
+  }
+  const member = await prisma.member.findUnique({ where: { id: userId }, select: { fullName: true } });
+  await gm
+    .send({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0xe11d48)
+          .setTitle("Internship ended")
+          .setDescription(`Dear ${member?.fullName ?? "Intern"},\n\n${reason}\n\nYou will now be removed from the server. For any queries, please contact HR.`)
+          .setTimestamp(new Date()),
+      ],
+    })
+    .catch(() => {});
+  let removed = false;
+  let error: string | null = null;
+  try {
+    await gm.kick(reason.slice(0, 500));
+    removed = true;
+  } catch (err) {
+    error = (err as Error).message;
+  }
+  await prisma.termination.create({
+    data: { guildId, userId, fullName: member?.fullName ?? null, reason, warnIds: null, by: by.slice(0, 80), kicked: removed, error },
+  });
+  logger.info({ userId, removed, error, by }, "Member removed at EMS request");
+  return { removed, alreadyGone: false, error };
+}
+
+/**
+ * Fresh start: withdraw every warning the bot itself issued or drafted (EMS mirrors are
+ * revoked from EMS). Issued ones become "revoked", drafts "dismissed"; each gets a note.
+ * No DM per warning (a mass DM run would trip Discord's limits); EMS announces the fresh start.
+ */
+export async function revokeAllWarnings(guildId: string, by: string, reason: string): Promise<{ revoked: number; dismissed: number }> {
+  const rows = await prisma.warn.findMany({
+    where: { guildId, source: { not: "ems" }, status: { notIn: ["revoked", "dismissed"] } },
+    select: { id: true, status: true },
+  });
+  let revoked = 0;
+  let dismissed = 0;
+  for (const w of rows) {
+    const status = w.status === "proposed" ? "dismissed" : "revoked";
+    await prisma.warn.update({ where: { id: w.id }, data: { status, reviewedBy: by.slice(0, 80) } });
+    await prisma.warnNote.create({ data: { warnId: w.id, author: by.slice(0, 80), body: reason, kind: "revoke", notified: false } });
+    if (status === "revoked") revoked++;
+    else dismissed++;
+  }
+  logger.info({ revoked, dismissed, by }, "All bot warnings withdrawn (fresh start)");
+  return { revoked, dismissed };
+}

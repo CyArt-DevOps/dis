@@ -22,6 +22,11 @@ const getAutoWarn = vi.fn(async () => ({ disabledProjects: [] as string[] | "all
 const setAutoWarn = vi.fn(async (v: unknown) => v);
 vi.mock("../src/services/autoWarn.js", () => ({ getAutoWarn, setAutoWarn }));
 
+class FakeWarningError extends Error {}
+const removeMemberForEms = vi.fn();
+const revokeAllWarnings = vi.fn();
+vi.mock("../src/services/warnings.js", () => ({ removeMemberForEms, revokeAllWarnings, WarningError: FakeWarningError }));
+
 const memberSend = vi.fn();
 const membersFetch = vi.fn();
 let online = true;
@@ -186,5 +191,44 @@ describe("/warns mirror", () => {
     warnFindUnique.mockResolvedValueOnce(null);
     expect((await send("DELETE", `/warns/${UID}`)).status).toBe(404);
     expect((await send("DELETE", "/warns/nope")).status).toBe(400);
+  });
+});
+
+describe("POST /members/:id/remove", () => {
+  beforeEach(() => removeMemberForEms.mockReset());
+  it("removes the member for EMS → 200 { removed, alreadyGone }", async () => {
+    removeMemberForEms.mockResolvedValueOnce({ removed: true, alreadyGone: false, error: null });
+    const res = await send("POST", `/members/${DID}/remove`, { reason: "Internship terminated: research task not submitted." });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ removed: true, alreadyGone: false });
+    expect(removeMemberForEms).toHaveBeenCalledWith("g1", DID, "Internship terminated: research task not submitted.", "EMS");
+  });
+  it("already gone counts as removed (idempotent)", async () => {
+    removeMemberForEms.mockResolvedValueOnce({ removed: true, alreadyGone: true, error: null });
+    const res = await send("POST", `/members/${DID}/remove`, { reason: "Internship terminated." });
+    expect(await res.json()).toEqual({ removed: true, alreadyGone: true });
+  });
+  it("422 not_removable when the bot cannot kick; 400 on bad input; 503 offline", async () => {
+    removeMemberForEms.mockResolvedValueOnce({ removed: false, alreadyGone: false, error: "Bot lacks permission" });
+    let res = await send("POST", `/members/${DID}/remove`, { reason: "Internship terminated." });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ error: "not_removable" });
+    expect((await send("POST", "/members/x/remove", { reason: "Internship terminated." })).status).toBe(400);
+    expect((await send("POST", `/members/${DID}/remove`, { reason: "no" })).status).toBe(400);
+    online = false;
+    res = await send("POST", `/members/${DID}/remove`, { reason: "Internship terminated." });
+    expect(res.status).toBe(503);
+    expect(removeMemberForEms).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("POST /warns/revoke-all", () => {
+  it("withdraws the bot's own warnings → 200 counts; 400 without a reason", async () => {
+    revokeAllWarnings.mockResolvedValueOnce({ revoked: 3, dismissed: 1 });
+    const res = await send("POST", "/warns/revoke-all", { reason: "Fresh start with the new EMS" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ revoked: 3, dismissed: 1 });
+    expect(revokeAllWarnings).toHaveBeenCalledWith("g1", "EMS fresh start", "Fresh start with the new EMS");
+    expect((await send("POST", "/warns/revoke-all", {})).status).toBe(400);
   });
 });
