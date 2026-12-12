@@ -28,6 +28,11 @@ describe("timetable reading", () => {
     expect(rows.find((r) => r.date === "2026-12-17" && /Cloud/.test(r.subject))).toBeTruthy();
     expect(isGenericTimetable(ocr(COMMON), rows)).toBe(true);
     expect(isGenericTimetable(ocr(OWN), timetableRows(ocr(OWN), 2026))).toBe(false);
+    // a cropped multi-programme sheet: morning and evening papers, two batches, two semesters
+    const shifts = "Date & Time 15-12-2026 16-12-2026\nMorning Shift CD307 Big Data\nEvening Shift CD301 Compiler";
+    expect(isGenericTimetable(ocr(shifts), timetableRows(ocr(shifts), 2026))).toBe(true);
+    expect(isGenericTimetable(ocr("Batch (2024-2028) 15-12-2026 A\nBatch (2025-2029) 16-12-2026 B"), [])).toBe(true);
+    expect(isGenericTimetable(ocr("B.Tech I SEMESTER 23-12-2026 Maths\nB.Tech III SEMESTER 08-12-2026 Physics"), [])).toBe(true);
     expect(matchSubjects(rows, ["cloud computing", "Cyber Security"]).dates).toEqual(["2026-12-17", "2026-12-21"]);
     expect(parseSubjects("1. Machine Learning\n2) Cloud Computing, Cyber Security and Data Mining")).toEqual(["Machine Learning", "Cloud Computing", "Cyber Security", "Data Mining"]);
   });

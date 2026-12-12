@@ -257,6 +257,12 @@ const BRANCHES: [string, RegExp][] = [
 export function isGenericTimetable(o: OcrText, rows: TimetableRow[]): boolean {
   const branches = BRANCHES.filter(([, re]) => re.test(o.text)).length;
   if (branches >= 2) return true;
+  // several papers a day (morning + evening shift), several batches or several semesters on one sheet
+  if (/\bmorning\s+(shift|session)\b/i.test(o.text) && /\b(evening|afternoon)\s+(shift|session)\b/i.test(o.text)) return true;
+  const batches = new Set([...o.text.matchAll(/\b(20\d{2})\s*[-–]\s*(20\d{2})\b/g)].map((m) => `${m[1]}-${m[2]}`));
+  if (batches.size >= 2) return true;
+  const sems = new Set([...o.text.matchAll(/\b(i{1,3}|iv|v|vi{1,3}|[1-8](?:st|nd|rd|th)?)\s+sem(ester)?\b/gi)].map((m) => m[1]!.toLowerCase().replace(/(st|nd|rd|th)$/, "")));
+  if (sems.size >= 2) return true;
   const perDate = new Map<string, Set<string>>();
   for (const r of rows) if (r.subject.length >= 3) (perDate.get(r.date) ?? perDate.set(r.date, new Set()).get(r.date)!).add(r.subject.toLowerCase());
   const parallel = [...perDate.values()].filter((s) => s.size >= 2).length;
