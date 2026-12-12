@@ -221,6 +221,10 @@ export function leaveApprovalsChannel(guild) {
 export function attendanceReportsChannel(guild) {
     return hrChannel(guild, "attendance-reports");
 }
+/** HR / staff roles that see leave channels (also pinged when an automatic review passes a request on). */
+export function staffRoleIdsForLeave(guild) {
+    return staffRoleIds(guild);
+}
 function staffRoleIds(guild) {
     return ["Founder", "Manager", "HR"]
         .map((n) => guild.roles.cache.find((r) => r.name === n)?.id)

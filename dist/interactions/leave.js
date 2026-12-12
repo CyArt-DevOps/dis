@@ -1,4 +1,5 @@
 import { EmbedBuilder, MessageFlags } from "discord.js";
+import { autoReviewLeave } from "./leaveAuto.js";
 import { LEAVE_IDS, LEAVE_TYPES, checkHalfDayRequest, createLeaveRequest, decideLeave, examApprovalModal, halfStartFromId, halfStartSelect, leaveSpan, leaveTitle, leaveApprovalsChannel, leaveModal, leaveTypeSelect, parseExamDates, validateLeave, } from "../services/leave.js";
 import { prisma } from "../core/db.js";
 import { findProject, org } from "../config/loader.js";
@@ -93,28 +94,7 @@ export async function finalizeDecision(i, staff, id, approve, approvedDays) {
         }
         return;
     }
-    await postLog(staff.guild, "audit", logEmbed(`Leave ${result.status}`, approve ? 0x57f287 : 0xed4245)
-        .setDescription(`Request #${id} for <@${result.userId}>`)
-        .addFields({ name: "By", value: `<@${staff.id}>` }));
-    // Decision record for HR in #leave-approvals. The private ticket is deleted
-    // moments from now, so this line has to stand on its own: who, what, by whom,
-    // for how long, and when it was decided.
-    const typeLabel = leaveTitle({ type: result.type, halfDay: Boolean(result.half), halfStart: result.half?.start, halfEnd: result.half?.end });
-    const approvals = leaveApprovalsChannel(staff.guild);
-    if (approvals) {
-        const requester = staff.guild.members.cache.get(result.userId)?.displayName ??
-            (await staff.guild.members.fetch(result.userId).catch(() => null))?.displayName ??
-            `Member ${result.userId}`;
-        const span = approvedDays && approvedDays.length
-            ? `${approvedDays.length} exam day(s): ${approvedDays.join(", ")}`
-            : leaveSpan(result.startAt, result.endAt, result.half);
-        const verb = approve ? "Approved" : "Rejected";
-        const preposition = approve ? "to" : "for";
-        await approvals
-            .send(`Leave ${verb} ${preposition} ${requester} by ${staff.displayName} for [${typeLabel} Request #${id}] for ${span} on ${formatInTz(new Date())}`)
-            .catch(() => { });
-    }
-    // Ack in-channel (button or modal path).
+    // Ack in-channel (button or modal path) first, then the shared effects.
     const summary = approvedDays && approvedDays.length
         ? `Leave #${id} **approved** by <@${staff.id}> for ${approvedDays.length} exam day(s): ${approvedDays.join(", ")}`
         : `Leave #${id} **${result.status}** by <@${staff.id}>.`;
@@ -131,6 +111,36 @@ export async function finalizeDecision(i, staff, id, approve, approvedDays) {
             await i.editReply({ content: summary }).catch(() => { });
         else
             await i.reply({ content: summary, flags: MessageFlags.Ephemeral }).catch(() => { });
+    }
+    await announceLeaveDecision(staff, id, result, approve, approvedDays);
+}
+/**
+ * Everything that follows a leave decision, for HR's buttons and the automatic reviewer alike:
+ * audit log, the #leave-approvals record, closing the private channel, the requester's DM and the
+ * Team Lead handover note. `staff` is the deciding member (the bot itself for automatic decisions).
+ */
+export async function announceLeaveDecision(staff, id, result, approve, approvedDays, decidedByLabel) {
+    const byName = decidedByLabel ?? staff.displayName;
+    await postLog(staff.guild, "audit", logEmbed(`Leave ${result.status}`, approve ? 0x57f287 : 0xed4245)
+        .setDescription(`Request #${id} for <@${result.userId}>`)
+        .addFields({ name: "By", value: decidedByLabel ?? `<@${staff.id}>` }));
+    // Decision record for HR in #leave-approvals. The private ticket is deleted
+    // moments from now, so this line has to stand on its own: who, what, by whom,
+    // for how long, and when it was decided.
+    const typeLabel = leaveTitle({ type: result.type, halfDay: Boolean(result.half), halfStart: result.half?.start, halfEnd: result.half?.end });
+    const approvals = leaveApprovalsChannel(staff.guild);
+    if (approvals) {
+        const requester = staff.guild.members.cache.get(result.userId)?.displayName ??
+            (await staff.guild.members.fetch(result.userId).catch(() => null))?.displayName ??
+            `Member ${result.userId}`;
+        const span = approvedDays && approvedDays.length
+            ? `${approvedDays.length} exam day(s): ${approvedDays.join(", ")}`
+            : leaveSpan(result.startAt, result.endAt, result.half);
+        const verb = approve ? "Approved" : "Rejected";
+        const preposition = approve ? "to" : "for";
+        await approvals
+            .send(`Leave ${verb} ${preposition} ${requester} by ${byName} for [${typeLabel} Request #${id}] for ${span} on ${formatInTz(new Date())}`)
+            .catch(() => { });
     }
     // Close the private leave channel shortly after a decision.
     if (result.channelId) {
@@ -151,10 +161,10 @@ export async function finalizeDecision(i, staff, id, approve, approvedDays) {
             .setTitle(`Leave Request #${id} — ${result.status.toUpperCase()}`)
             .setColor(approve ? 0x57f287 : 0xed4245);
         if (result.half) {
-            dm.addFields({ name: "Type", value: typeLabel, inline: true }, { name: "Date", value: leaveSpan(result.startAt, result.endAt, result.half), inline: true }, { name: "Decided by", value: `${staff.displayName}` });
+            dm.addFields({ name: "Type", value: typeLabel, inline: true }, { name: "Date", value: leaveSpan(result.startAt, result.endAt, result.half), inline: true }, { name: "Decided by", value: byName });
         }
         else {
-            dm.addFields({ name: "Type", value: typeLabel, inline: true }, { name: "From", value: formatInTz(result.startAt), inline: true }, { name: "To", value: formatInTz(result.endAt), inline: true }, { name: "Decided by", value: `${staff.displayName}` });
+            dm.addFields({ name: "Type", value: typeLabel, inline: true }, { name: "From", value: formatInTz(result.startAt), inline: true }, { name: "To", value: formatInTz(result.endAt), inline: true }, { name: "Decided by", value: byName });
         }
         if (approve) {
             if (result.half) {
@@ -328,6 +338,8 @@ export const leaveModalHandler = {
             const member = await i.guild.members.fetch(i.user.id);
             const reason = i.fields.getTextInputValue("reason");
             const { id, channelId } = await createLeaveRequest(member, type, half.startAt, half.endAt, reason, half.half);
+            // Automatic review (LEAVE_AUTO=true) answers in the new channel; HR can still decide by hand.
+            void autoReviewLeave(member.guild, id);
             const where = channelId ? `A private channel with HR has been created: <#${channelId}>.` : "HR will review it.";
             await i.editReply({
                 content: `${leaveTitle({ type, halfDay: true, halfStart: half.half.start, halfEnd: half.half.end })} request **#${id}** submitted for ${leaveSpan(half.startAt, half.endAt, half.half)}. ${where}`,
@@ -352,6 +364,8 @@ export const leaveModalHandler = {
         }
         const member = await i.guild.members.fetch(i.user.id);
         const { id, channelId } = await createLeaveRequest(member, type, startAt, endAt, reason);
+        // Automatic review (LEAVE_AUTO=true) answers in the new channel; HR can still decide by hand.
+        void autoReviewLeave(member.guild, id);
         const where = channelId ? `A private channel with HR has been created: <#${channelId}>.` : "HR will review it.";
         await i.editReply({
             content: `${LEAVE_TYPES[type].label} request **#${id}** submitted for ${formatInTz(startAt)} → ${formatInTz(endAt)}. ${where}`,
