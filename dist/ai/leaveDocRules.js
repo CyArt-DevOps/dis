@@ -184,4 +184,84 @@ export function readTimetable(o, yearHint) {
 }
 /** True when the read is confident enough that "wrong document" is a real verdict, not an OCR miss. */
 export const isSureRead = sure;
+// ---------------------------------------------------------------------------
+// Exam timetable conversation (user 2026-12-13): letterhead, generic timetables, subjects.
+/** Words that name the issuing institution at the top of an official timetable. */
+const INSTITUTION = /\b(university|vidyapeeth|vidyapith|vishwavidyalaya|vishwavidyalay|college|institute|institution|polytechnic|academy|school\s+of|board\s+of\s+examinations?|controller\s+of\s+examinations?|deemed)\b/i;
+/** True when one of the first lines names the university / college (the letterhead). */
+export function hasLetterhead(o, headLines = 6) {
+    const head = o.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, headLines).join(" ");
+    return INSTITUTION.test(head);
+}
+const DAY_NAMES = /\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day|nesday|rsday|urday|sday)?\b\.?/gi;
+const TIMES = /\b\d{1,2}[:.]\d{2}\s*(am|pm|a\.m\.|p\.m\.)?(\s*(-|–|to)\s*\d{1,2}[:.]\d{2}\s*(am|pm|a\.m\.|p\.m\.)?)?/gi;
+const NOISE = /\b(date|day|time|subject|course|code|paper|session|morning|evening|afternoon|sr\.?\s*no\.?|s\.?\s*no\.?)\b/gi;
+/** One row per line that carries a date: the date and what is left once dates, days and times are removed. */
+export function timetableRows(o, yearHint) {
+    const rows = [];
+    for (const raw of o.text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line)
+            continue;
+        const dates = findDates(line, yearHint);
+        if (!dates.length)
+            continue;
+        let rest = line;
+        for (const d of [...dates].reverse())
+            rest = rest.slice(0, d.index) + " " + rest.slice(d.end);
+        rest = rest.replace(DAY_NAMES, " ").replace(TIMES, " ").replace(NOISE, " ").replace(/[|_\-–:;,]+/g, " ").replace(/\s+/g, " ").trim();
+        for (const d of dates)
+            rows.push({ date: d.date, subject: rest, line });
+    }
+    return rows;
+}
+/** Branch names that show up on common (all-branch) timetables. */
+const BRANCHES = [
+    ["computer", /\b(computer|comp\.?|cse|cs)\b/i], ["it", /\b(information\s+technology|i\.?t\.?)\b/], ["mechanical", /\bmech(anical)?\b/i],
+    ["civil", /\bcivil\b/i], ["electrical", /\belectrical|\beee?\b/i], ["electronics", /\belectronics|e\s*&\s*tc|\bentc\b|\bece\b/i],
+    ["chemical", /\bchemical\b/i], ["ai", /\b(ai\s*&\s*ds|ai\s*&\s*ml|artificial\s+intelligence|aids|aiml)\b/i],
+    ["instrumentation", /\binstrumentation\b/i], ["production", /\bproduction\b/i], ["biotech", /\bbio\s*-?tech/i],
+];
+/**
+ * A timetable for several branches or programmes: two or more branch names, or several different
+ * subjects on the same date (parallel papers). Then the intern must name their own subjects.
+ */
+export function isGenericTimetable(o, rows) {
+    const branches = BRANCHES.filter(([, re]) => re.test(o.text)).length;
+    if (branches >= 2)
+        return true;
+    const perDate = new Map();
+    for (const r of rows)
+        if (r.subject.length >= 3)
+            (perDate.get(r.date) ?? perDate.set(r.date, new Set()).get(r.date)).add(r.subject.toLowerCase());
+    const parallel = [...perDate.values()].filter((s) => s.size >= 2).length;
+    return parallel >= 2;
+}
+const tokens = (s) => s.toLowerCase().replace(/[^a-z0-9& ]+/g, " ").split(/\s+/).filter((w) => w.length >= 2 && !["and", "of", "the", "in", "to", "for", "&"].includes(w));
+/** Pure. Subjects the intern typed ("Machine Learning, Cloud Computing" or one per line). */
+export function parseSubjects(text) {
+    return text.split(/[\n,;]+|\s+\band\b\s+/i).map((s) => s.replace(/^[\s\-•*\d.)]+/, "").trim()).filter((s) => s.length >= 2).slice(0, 15);
+}
+/**
+ * Dates of the rows whose subject matches one the intern named: a subject code / name contained in the row,
+ * or at least two thirds of its words found there.
+ */
+export function matchSubjects(rows, subjects) {
+    const dates = new Set();
+    const matched = new Set();
+    for (const s of subjects) {
+        const want = tokens(s);
+        if (!want.length)
+            continue;
+        for (const r of rows) {
+            const have = new Set(tokens(r.line));
+            const hits = want.filter((w) => have.has(w)).length;
+            if (r.line.toLowerCase().includes(s.toLowerCase()) || hits / want.length >= 2 / 3) {
+                dates.add(r.date);
+                matched.add(s);
+            }
+        }
+    }
+    return { dates: [...dates].sort(), matched: [...matched] };
+}
 //# sourceMappingURL=leaveDocRules.js.map
