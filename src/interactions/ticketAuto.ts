@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { ChannelType, PermissionFlagsBits, type Guild, type GuildMember, type Message, type TextBasedChannel, type TextChannel } from "discord.js";
 import { prisma } from "../core/db.js";
 import { logger } from "../core/logger.js";
@@ -12,6 +13,7 @@ import {
   LETTERHEAD_PAGE_DEFAULT, MSG, classifyTicket, decideAlt, missingAltDetails, namesADay, parseAltDetails, yesNo,
   type AltOutcome, type AltRecords, type TicketKind,
 } from "../ai/ticketRules.js";
+import { TicketRag } from "../ai/ticketRag.js";
 
 /**
  * Automatic answers for four kinds of support tickets (user's rules, 2026-12-13; rules in src/ai/ticketRules.ts):
@@ -62,6 +64,22 @@ async function writeState(id: number, s: TicketAutoState) {
 async function isReplay(id: number): Promise<boolean> {
   return Boolean(await prisma.botSetting.findUnique({ where: { key: `${REPLAY}${id}` } }));
 }
+
+/** The shared ticket classifier, loaded once (kb/ + models/potion-base-8M if present). null = could not load. */
+let rag: TicketRag | null | undefined;
+export function ticketClassifier(): TicketRag | null {
+  if (rag !== undefined) return rag;
+  try {
+    rag = TicketRag.load(process.env.TICKET_KB_DIR ?? join(process.cwd(), "kb"));
+    logger.info({ hybrid: rag.hybrid }, "Ticket classifier loaded");
+  } catch (err) {
+    logger.warn({ err }, "Ticket classifier could not load; tickets stay with staff");
+    rag = null;
+  }
+  return rag;
+}
+/** Tests swap the classifier. */
+export function setTicketClassifier(r: TicketRag | null | undefined) { rag = r; }
 
 interface Ctx {
   guild: Guild;
@@ -244,7 +262,9 @@ export async function startTicketAuto(guild: Guild, id: number, input: { subject
     if (await readTicketState(id)) return null;
     const c = await load(guild, id);
     if (!c) return null;
-    const cls = classifyTicket({ subject: input.subject, messages: [input.details] });
+    const classifier = ticketClassifier();
+    if (!classifier) return null;
+    const cls = classifyTicket({ subject: input.subject, messages: [input.details] }, (text) => classifier.classify(text));
     let s: TicketAutoState = { kind: cls.kind, step: "none", note: cls.why };
     switch (cls.kind) {
       case null:

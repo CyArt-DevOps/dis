@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { TicketRag } from "../src/ai/ticketRag.js";
 import {
   classifyTicket, decideAlt, findProjectIn, missingAltDetails, namesADay, parseAltDetails, yesNo, MSG,
   type AltRecords, type ProjectRef,
@@ -11,7 +12,9 @@ const PROJECTS: ProjectRef[] = [
   { key: "ctem", name: "CTEM", modules: 0, podsPerModule: 0 },
   { key: "grc-20", name: "GRC 2", modules: 2, podsPerModule: 0 },
 ];
-const t = (subject: string, ...messages: string[]) => classifyTicket({ subject, messages });
+// the shared classifier as it runs in the bot (kb/ + the local embedding model when present)
+const rag = TicketRag.load("kb");
+const t = (subject: string, ...messages: string[]) => classifyTicket({ subject, messages }, (x) => rag.classify(x));
 
 describe("classifyTicket", () => {
   it("handover meetings", () => {
