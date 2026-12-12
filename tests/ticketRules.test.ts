@@ -40,6 +40,13 @@ describe("classifyTicket", () => {
     expect(t("Ems password reset issue").kind).toBe("alt_account");
     expect(t("Inactivity Showing in M2 P1 Portal Due to Extension of Practical Examination").kind).toBeNull();
   });
+  it("the subject decides first; long details only when the subject says nothing", () => {
+    expect(t("Certificate", "Handover and demo done, please send my certificate").kind).toBe("completion");
+    expect(t("Request", "Handover and demo done, please send my certificate").kind).toBe("completion");
+    expect(t("Repo access", "I can't log in to GitHub, password reset does not help").kind).toBeNull();
+    expect(t("Help", "I can't log in to the EMS portal").kind).toBe("alt_account");
+    expect(t("Project handover meeting", "the handover is done from my side, need a slot").kind).toBe("handover");
+  });
   it("everything else stays with staff, sensitive matters and quitting always", () => {
     expect(t("GitHub repo link").kind).toBeNull();
     expect(t("teammates not responding").kind).toBeNull();
@@ -120,6 +127,8 @@ describe("answers", () => {
     expect(yesNo("Yes, handed over last week")).toBe(true);
     expect(yesNo("not yet, still working")).toBe(false);
     expect(yesNo("hmm")).toBeNull();
+    expect(yesNo("Yes, handover is done, I haven't received the letter")).toBe(true);
+    expect(yesNo("No, I haven't finished yet")).toBe(false);
   });
   it("the handover reply is the user's exact sentence", () => {
     expect(MSG.handoverDone).toContain("I'll share this with the Manager; according to their schedule they will send you a confirmation");

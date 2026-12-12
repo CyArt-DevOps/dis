@@ -100,6 +100,22 @@ describe("refund", () => {
   });
 });
 
+describe("letting the pinged roles in", () => {
+  it("adds view access for a role the ticket type does not include, and skips one that can already see it", async () => {
+    const edit = vi.fn(async () => ({}));
+    const can = new Set(["r-mgr"]);
+    Object.assign(channel, { permissionOverwrites: { edit }, permissionsFor: (id: string) => ({ has: () => can.has(id) }) });
+    try {
+      await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "" });
+      expect(edit).toHaveBeenCalledTimes(1);
+      expect(edit).toHaveBeenCalledWith("r-hr", { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }, expect.anything());
+    } finally {
+      delete (channel as Record<string, unknown>).permissionOverwrites;
+      delete (channel as Record<string, unknown>).permissionsFor;
+    }
+  });
+});
+
 describe("completion", () => {
   it("still working: the letter comes after the handover; letterhead in EMS meanwhile; 'yes' → Manager", async () => {
     await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "need it for college" });

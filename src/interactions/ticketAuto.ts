@@ -1,4 +1,4 @@
-import { ChannelType, type Guild, type GuildMember, type Message, type TextBasedChannel, type TextChannel } from "discord.js";
+import { ChannelType, PermissionFlagsBits, type Guild, type GuildMember, type Message, type TextBasedChannel, type TextChannel } from "discord.js";
 import { prisma } from "../core/db.js";
 import { logger } from "../core/logger.js";
 import { org } from "../config/loader.js";
@@ -105,8 +105,24 @@ async function staffNote(c: Ctx, channel: TextChannel | undefined, label: string
   await channel.send({ content: text.slice(0, 1990), allowedMentions: { parse: [] } }).catch((err) => logger.warn({ err, ticket: c.ticket.id }, "Could not post the staff note"));
 }
 
-/** Pass the ticket on: the roles are pinged in the ticket and one line goes to #leave-approvals. */
+/**
+ * A ticket only lets in its type's staff roles (HR Help: HR; Technical: Manager...). A role the bot passes the
+ * ticket to is let in first, so the ping reaches people who can open it. Not in replays.
+ */
+async function letIn(c: Ctx, roles: string[]) {
+  if (c.replay || !c.ch || !("permissionOverwrites" in c.ch)) return;
+  const ch = c.ch as TextChannel;
+  for (const id of roleIds(c.guild, roles)) {
+    if (ch.permissionsFor(id)?.has(PermissionFlagsBits.ViewChannel)) continue;
+    await ch.permissionOverwrites
+      .edit(id, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }, { reason: `Ticket #${c.ticket.id} passed on automatically` })
+      .catch((err) => logger.warn({ err, ticket: c.ticket.id, role: id }, "Could not let the role into the ticket"));
+  }
+}
+
+/** Pass the ticket on: the roles are let in and pinged in the ticket, and one line goes to #leave-approvals. */
 async function passOn(c: Ctx, reply: string, roles: string[], line: string) {
+  await letIn(c, roles);
   await say(c, reply, roles);
   await staffNote(c, leaveApprovalsChannel(c.guild), "leave-approvals", `${line} (${roles.join(" + ")})`);
 }
@@ -124,6 +140,7 @@ async function notifyManager(c: Ctx, preferred: string) {
   const proj = project ?? row?.project ?? "project not on record";
   const line = `Project handover meeting request (${proj}). Preferred day: **${preferred.replace(/\s+/g, " ").slice(0, 200)}**. Please send the intern a confirmation in the ticket.`;
   if (c.replay) return staffNote(c, undefined, "manager-office", line);
+  await letIn(c, ["Manager"]);
   const office = managerOffice(c.guild);
   const mgr = roleIds(c.guild, ["Manager"]);
   const text = `🎫 **Ticket #${c.ticket.id}** · <@${c.ticket.openerId}>${c.ch ? ` · <#${c.ch.id}>` : ""}\n${line}`;
