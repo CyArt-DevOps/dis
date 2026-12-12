@@ -3,6 +3,7 @@
 const REMINDER = {
     hours: "Please make sure to follow the attendance rules from now on.",
     conduct: "Please make sure to follow the code of conduct from now on.",
+    team: "Please get back in touch with your team and take part in the work.",
 };
 /** Pure. The follow-up message for an acknowledged warning. */
 export function ackFollowUp(w, late) {
