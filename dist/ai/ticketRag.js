@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Bm25, KnowledgeBase, rrf } from "./rag.js";
+import { Bm25, KnowledgeBase, rrf, tokenize } from "./rag.js";
 import { cosine, StaticEmbedder } from "./embed.js";
 /**
  * Blend and thresholds, grid-searched on the hand-written paraphrase set (scripts/eval-ticket-rag.ts), never on live
@@ -17,6 +17,13 @@ export function loadEmbedder(dir = process.env.TICKET_EMBED_DIR ?? join(process.
     if (!existsSync(join(dir, "model.safetensors")) || !existsSync(join(dir, "tokenizer.json")))
         return null;
     return new StaticEmbedder(dir);
+}
+/** Words that name no ticket topic on their own. */
+const VAGUE = new Set(["internship", "intern", "query", "issue", "problem", "help", "request", "doubt", "support", "ticket", "urgent", "important", "information", "info", "update", "regarding", "related", "concern", "question", "cyart"]);
+/** Pure. True when every word of the text is a vague one (or there are none). */
+export function isVague(text) {
+    const words = tokenize(text);
+    return words.every((w) => VAGUE.has(w));
 }
 export class TicketRag {
     intents;
@@ -67,6 +74,9 @@ export class TicketRag {
     }
     /** The ticket type, or null when unsure (too weak, or too close to a different type). */
     classify(text, o = TICKET_RAG) {
+        // A ticket that only says "Internship" / "query" / "issue" names no topic: a person asks what it is about.
+        if (isVague(text))
+            return null;
         const ranked = this.scores(text, o.wLex);
         const [first, second] = ranked;
         if (!first)
