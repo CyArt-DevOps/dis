@@ -1,0 +1,158 @@
+{
+  "_about": "Ticket types for the ticket RAG (src/ai/ticketRag.ts). Each has example phrasings (matched with BM25 + embeddings) and the agreed action (user decisions 2026-12-13). Add phrasings here when a ticket is misread; never paste real interns' names or emails.",
+  "intents": [
+    {
+      "id": "completion_letter",
+      "label": "Completion letter / certificate / LOR",
+      "action": "A completion letter is given only after the project is handed over. Before that, if a document is needed while still working, the intern can create a letter on the company letterhead from EMS.",
+      "examples": [
+        "internship completion certificate",
+        "request for internship completion certificate for college submission",
+        "I need my completion letter",
+        "when will I get my internship certificate",
+        "letter of recommendation LOR request",
+        "experience letter after internship",
+        "certificate needed for university submission",
+        "I completed my internship please share certificate",
+        "need a certificate in the middle of the project for college",
+        "internship letter for my college"
+      ]
+    },
+    {
+      "id": "deposit_refund",
+      "label": "Security deposit / refund",
+      "action": "Escalate to the Manager / HR and tell the intern kindly that it has been passed on.",
+      "examples": [
+        "security deposit refund",
+        "I have not received my security deposit",
+        "when will my 500 deposit be refunded",
+        "refund of deposit after internship",
+        "deposit money not returned",
+        "status of my refund",
+        "security deposit not credited back"
+      ]
+    },
+    {
+      "id": "account_access",
+      "label": "EMS login / account / alt Discord account",
+      "action": "Ask for Name, Project, Module and Pod, Email; check the Discord profile ID against our records; if the project matches, update the details (usually assign the project). Password: /reset-password.",
+      "examples": [
+        "unable to access EMS portal",
+        "EMS login credentials not received",
+        "EMS password reset issue",
+        "EMS portal not working glitch",
+        "I cannot log in to EMS",
+        "my link command is not working",
+        "I joined with another Discord account",
+        "my second account shows as alt account",
+        "account not verified project not assigned",
+        "forgot my EMS password",
+        "EMS shows wrong project"
+      ]
+    },
+    {
+      "id": "handover_meeting",
+      "label": "Project handover meeting",
+      "action": "Ask for the preferred day; then say it will be shared with the Manager, who confirms according to their schedule; notify the Manager.",
+      "examples": [
+        "project handover meeting",
+        "handover meeting not scheduled",
+        "when is our project handover",
+        "manager has not scheduled the handover meeting",
+        "request to schedule handover meeting",
+        "about project handover meeting date",
+        "we finished the project need handover"
+      ]
+    },
+    {
+      "id": "inactive_member",
+      "label": "Inactive or non-working team member (Team Lead / Pod Rep report)",
+      "action": "From a Team Lead or Pod Rep: send the member a formal warning by email and Discord; no acknowledgement means termination.",
+      "examples": [
+        "teammates not responding",
+        "team members are inactive",
+        "member not working on assigned tasks",
+        "request to remove a member from the team",
+        "termination for non active members",
+        "unequal work contribution in group",
+        "these members are unavailable",
+        "update on inactive members and task delays",
+        "pod member not attending meetings"
+      ]
+    },
+    {
+      "id": "repo_access",
+      "label": "GitHub repository access",
+      "action": "Pass to the project's Team Lead to share the repository link; remind until answered.",
+      "examples": [
+        "I haven't received my repo link",
+        "GitHub repo link",
+        "regarding git repository link",
+        "about github repository access",
+        "not added to the GitHub organisation",
+        "need access to the project repository"
+      ]
+    },
+    {
+      "id": "leave",
+      "label": "Leave (casual, sick, exam, half day)",
+      "action": "Use /leave; leave requests are reviewed automatically (rules, documents read by OCR).",
+      "examples": [
+        "sick leave was not approved",
+        "university exam leave follow up",
+        "facing an issue with examination leave request",
+        "update leave dates as per revised practical datesheet",
+        "urgent family emergency need leave",
+        "leave for exam days",
+        "inactivity showing due to practical examination",
+        "my leave request shows an error"
+      ]
+    },
+    {
+      "id": "task_help",
+      "label": "No task / unclear work",
+      "action": "Pass to the project's Team Lead to assign work; the intern is told who will reach out.",
+      "examples": [
+        "what is my task",
+        "I have no work assigned",
+        "project related query",
+        "not sure what to do in the project",
+        "waiting for task assignment",
+        "no tasks in EMS"
+      ]
+    },
+    {
+      "id": "communication",
+      "label": "No response / lack of communication",
+      "action": "Pass to HR with the history; acknowledge the intern kindly.",
+      "examples": [
+        "lack of communication regarding internship",
+        "no one is responding",
+        "no reply from manager",
+        "nobody answered my ticket"
+      ]
+    },
+    {
+      "id": "quit",
+      "label": "Wants to leave the internship",
+      "action": "Pass to HR; confirm the request and explain the exit steps.",
+      "examples": [
+        "request to quit the internship",
+        "I want to leave the internship",
+        "withdraw from internship",
+        "resign from internship"
+      ]
+    },
+    {
+      "id": "documents",
+      "label": "Attendance report / other documents for college",
+      "action": "Attendance reports come from EMS; pass the specific request to HR if EMS cannot produce it.",
+      "examples": [
+        "request for attendance PDF for college",
+        "date filtered attendance report",
+        "OJT attendance certificate",
+        "need attendance record for university"
+      ]
+    }
+  ]
+}

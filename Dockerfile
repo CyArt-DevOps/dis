@@ -22,6 +22,9 @@ COPY --from=build /app/dist ./dist
 # OCRia-nano-1.5 OCR models (about 86 MB with ONNX Runtime) for leave certificates and timetables
 ENV LITEPARSE_MODEL_DIR=/app/models
 RUN npx lit models pull ocria-nano
+# Ticket RAG embeddings: model2vec potion-base-8M (MIT, ~30 MB), pure TypeScript at run time (src/ai/embed.ts)
+ENV TICKET_EMBED_DIR=/app/models/potion-base-8M
+RUN mkdir -p $TICKET_EMBED_DIR && node -e "const b='https://huggingface.co/minishlab/potion-base-8M/resolve/main/';const fs=require('fs');Promise.all(['model.safetensors','tokenizer.json'].map(f=>fetch(b+f).then(r=>{if(!r.ok)throw new Error(f+' '+r.status);return r.arrayBuffer()}).then(d=>fs.writeFileSync(process.env.TICKET_EMBED_DIR+'/'+f,Buffer.from(d))))).catch(e=>{console.error(e);process.exit(1)})"
 # Runtime-mutable org config lives at /app/config/org.json (seed committed to the
 # repo). Mount a volume here so projects created via /project create survive a
 # redeploy — otherwise a new image ships the seed and reverts them.
