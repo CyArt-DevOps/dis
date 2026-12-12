@@ -1,5 +1,6 @@
 import { EmbedBuilder, SlashCommandBuilder, MessageFlags } from "discord.js";
 import type { SlashCommand } from "../core/registry.js";
+import { autoReviewLeave } from "../interactions/leaveAuto.js";
 import { isStaff } from "../lib/rbac.js";
 import { parseDateTime, formatInTz } from "../lib/time.js";
 import { prisma } from "../core/db.js";
@@ -100,6 +101,8 @@ export const leave: SlashCommand = {
         const member = await interaction.guild.members.fetch(interaction.user.id);
         const reason = interaction.options.getString("reason", true);
         const { id, channelId } = await createLeaveRequest(member, type, half.startAt, half.endAt, reason, half.half);
+        // Automatic review (LEAVE_AUTO=true) answers in the new channel; HR can still decide by hand.
+        void autoReviewLeave(member.guild, id);
         const where = channelId ? `A private channel with HR has been created: <#${channelId}>.` : "HR will review it.";
         await interaction.reply({
           content: `${leaveTitle({ type, halfDay: true, halfStart: half.half.start, halfEnd: half.half.end })} request **#${id}** submitted for ${leaveSpan(half.startAt, half.endAt, half.half)}. ${where}`,
@@ -130,6 +133,8 @@ export const leave: SlashCommand = {
 
       const member = await interaction.guild.members.fetch(interaction.user.id);
       const { id, channelId } = await createLeaveRequest(member, type, startAt, endAt, reason);
+      // Automatic review (LEAVE_AUTO=true) answers in the new channel; HR can still decide by hand.
+      void autoReviewLeave(member.guild, id);
       const where = channelId ? `A private channel with HR has been created: <#${channelId}>.` : "HR will review it.";
       await interaction.reply({
         content: `${LEAVE_TYPES[type].label} request **#${id}** submitted for ${formatInTz(startAt)} → ${formatInTz(endAt)}. ${where}`,

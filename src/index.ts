@@ -52,6 +52,7 @@ import { scheduleModalHandler } from "./interactions/schedule.js";
 import { connectDb, disconnectDb } from "./core/db.js";
 import { runShutdown } from "./core/shutdown.js";
 import { startDashboard, stopDashboard } from "./web/server.js";
+import { onLeaveChannelMessage, reviewPendingLeaves } from "./interactions/leaveAuto.js";
 
 /**
  * Apply pending migrations before the first query.
@@ -138,6 +139,13 @@ async function main() {
     void syncGuildCommands().catch((err) => logger.warn({ err }, "Slash command sync failed"));
     void restoreGrants();
     startScheduler(client);
+    // Automatic leave review (LEAVE_AUTO=true): answer pending requests left unanswered, then read uploads.
+    for (const g of client.guilds.cache.values()) {
+      void reviewPendingLeaves(g)
+        .then((n) => n && logger.info({ reviewed: n }, "Pending leave requests reviewed automatically"))
+        .catch((err) => logger.warn({ err }, "Automatic review of pending leave failed"));
+    }
+    client.on(Events.MessageCreate, (m) => void onLeaveChannelMessage(m).catch((err) => logger.warn({ err }, "Leave upload handling failed")));
     startMonthlySummary(client);
     startOutbox();
     // /v1/members reads leadership from guild.members.cache, which is only

@@ -1,4 +1,5 @@
 import { EmbedBuilder, MessageFlags, type Interaction } from "discord.js";
+import { autoReviewLeave } from "./leaveAuto.js";
 import type { InteractionHandler } from "../core/registry.js";
 import {
   LEAVE_IDS,
@@ -135,12 +136,43 @@ export async function finalizeDecision(
     return;
   }
 
+  // Ack in-channel (button or modal path) first, then the shared effects.
+  const summary = approvedDays && approvedDays.length
+    ? `Leave #${id} **approved** by <@${staff.id}> for ${approvedDays.length} exam day(s): ${approvedDays.join(", ")}`
+    : `Leave #${id} **${result.status}** by <@${staff.id}>.`;
+  if (i.isButton()) {
+    // deferUpdate above → editReply edits the original approval message, stripping its buttons.
+    await i.editReply({ content: summary, components: [] }).catch(() => {});
+  } else if (i.isModalSubmit()) {
+    await i.editReply({ content: summary }).catch(() => {});
+  } else if (i.isChatInputCommand()) {
+    // `/leave approve` path: it defers first, so edit that deferred reply.
+    if (i.deferred || i.replied) await i.editReply({ content: summary }).catch(() => {});
+    else await i.reply({ content: summary, flags: MessageFlags.Ephemeral }).catch(() => {});
+  }
+  await announceLeaveDecision(staff, id, result, approve, approvedDays);
+}
+
+/**
+ * Everything that follows a leave decision, for HR's buttons and the automatic reviewer alike:
+ * audit log, the #leave-approvals record, closing the private channel, the requester's DM and the
+ * Team Lead handover note. `staff` is the deciding member (the bot itself for automatic decisions).
+ */
+export async function announceLeaveDecision(
+  staff: import("discord.js").GuildMember,
+  id: number,
+  result: NonNullable<Awaited<ReturnType<typeof decideLeave>>>,
+  approve: boolean,
+  approvedDays?: string[],
+  decidedByLabel?: string
+): Promise<void> {
+  const byName = decidedByLabel ?? staff.displayName;
   await postLog(
     staff.guild,
     "audit",
     logEmbed(`Leave ${result.status}`, approve ? 0x57f287 : 0xed4245)
       .setDescription(`Request #${id} for <@${result.userId}>`)
-      .addFields({ name: "By", value: `<@${staff.id}>` })
+      .addFields({ name: "By", value: decidedByLabel ?? `<@${staff.id}>` })
   );
 
   // Decision record for HR in #leave-approvals. The private ticket is deleted
@@ -161,24 +193,9 @@ export async function finalizeDecision(
     const preposition = approve ? "to" : "for";
     await approvals
       .send(
-        `Leave ${verb} ${preposition} ${requester} by ${staff.displayName} for [${typeLabel} Request #${id}] for ${span} on ${formatInTz(new Date())}`
+        `Leave ${verb} ${preposition} ${requester} by ${byName} for [${typeLabel} Request #${id}] for ${span} on ${formatInTz(new Date())}`
       )
       .catch(() => {});
-  }
-
-  // Ack in-channel (button or modal path).
-  const summary = approvedDays && approvedDays.length
-    ? `Leave #${id} **approved** by <@${staff.id}> for ${approvedDays.length} exam day(s): ${approvedDays.join(", ")}`
-    : `Leave #${id} **${result.status}** by <@${staff.id}>.`;
-  if (i.isButton()) {
-    // deferUpdate above → editReply edits the original approval message, stripping its buttons.
-    await i.editReply({ content: summary, components: [] }).catch(() => {});
-  } else if (i.isModalSubmit()) {
-    await i.editReply({ content: summary }).catch(() => {});
-  } else if (i.isChatInputCommand()) {
-    // `/leave approve` path: it defers first, so edit that deferred reply.
-    if (i.deferred || i.replied) await i.editReply({ content: summary }).catch(() => {});
-    else await i.reply({ content: summary, flags: MessageFlags.Ephemeral }).catch(() => {});
   }
 
   // Close the private leave channel shortly after a decision.
@@ -204,14 +221,14 @@ export async function finalizeDecision(
       dm.addFields(
         { name: "Type", value: typeLabel, inline: true },
         { name: "Date", value: leaveSpan(result.startAt, result.endAt, result.half), inline: true },
-        { name: "Decided by", value: `${staff.displayName}` }
+        { name: "Decided by", value: byName }
       );
     } else {
       dm.addFields(
         { name: "Type", value: typeLabel, inline: true },
         { name: "From", value: formatInTz(result.startAt), inline: true },
         { name: "To", value: formatInTz(result.endAt), inline: true },
-        { name: "Decided by", value: `${staff.displayName}` }
+        { name: "Decided by", value: byName }
       );
     }
     if (approve) {
@@ -399,6 +416,8 @@ export const leaveModalHandler: InteractionHandler = {
       const member = await i.guild.members.fetch(i.user.id);
       const reason = i.fields.getTextInputValue("reason");
       const { id, channelId } = await createLeaveRequest(member, type, half.startAt, half.endAt, reason, half.half);
+      // Automatic review (LEAVE_AUTO=true) answers in the new channel; HR can still decide by hand.
+      void autoReviewLeave(member.guild, id);
       const where = channelId ? `A private channel with HR has been created: <#${channelId}>.` : "HR will review it.";
       await i.editReply({
         content: `${leaveTitle({ type, halfDay: true, halfStart: half.half.start, halfEnd: half.half.end })} request **#${id}** submitted for ${leaveSpan(half.startAt, half.endAt, half.half)}. ${where}`,
@@ -423,6 +442,8 @@ export const leaveModalHandler: InteractionHandler = {
     }
     const member = await i.guild.members.fetch(i.user.id);
     const { id, channelId } = await createLeaveRequest(member, type, startAt, endAt, reason);
+    // Automatic review (LEAVE_AUTO=true) answers in the new channel; HR can still decide by hand.
+    void autoReviewLeave(member.guild, id);
     const where = channelId ? `A private channel with HR has been created: <#${channelId}>.` : "HR will review it.";
     await i.editReply({
       content: `${LEAVE_TYPES[type].label} request **#${id}** submitted for ${formatInTz(startAt)} → ${formatInTz(endAt)}. ${where}`,
