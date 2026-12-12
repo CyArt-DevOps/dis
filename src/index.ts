@@ -53,6 +53,7 @@ import { connectDb, disconnectDb } from "./core/db.js";
 import { runShutdown } from "./core/shutdown.js";
 import { startDashboard, stopDashboard } from "./web/server.js";
 import { onLeaveChannelMessage, reviewPendingLeaves } from "./interactions/leaveAuto.js";
+import { startLeaveCloseSweep } from "./services/leaveChannelClose.js";
 
 /**
  * Apply pending migrations before the first query.
@@ -139,6 +140,8 @@ async function main() {
     void syncGuildCommands().catch((err) => logger.warn({ err }, "Slash command sync failed"));
     void restoreGrants();
     startScheduler(client);
+    // Rejected leave channels close after their wait (6 h), also across restarts.
+    startLeaveCloseSweep(client);
     // Automatic leave review (LEAVE_AUTO=true): answer pending requests left unanswered, then read uploads.
     for (const g of client.guilds.cache.values()) {
       void reviewPendingLeaves(g)

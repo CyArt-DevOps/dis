@@ -1,5 +1,6 @@
 import { EmbedBuilder, MessageFlags, type Interaction } from "discord.js";
 import { autoReviewLeave } from "./leaveAuto.js";
+import { rejectCloseHours, scheduleLeaveChannelClose } from "../services/leaveChannelClose.js";
 import type { InteractionHandler } from "../core/registry.js";
 import {
   LEAVE_IDS,
@@ -198,16 +199,27 @@ export async function announceLeaveDecision(
       .catch(() => {});
   }
 
-  // Close the private leave channel shortly after a decision.
+  // Close the private leave channel: 15 seconds after an approval; a rejection stays open for at least
+  // 6 hours (LEAVE_REJECT_CLOSE_HOURS) so the intern can read the reason and reply (user 2026-12-13).
   if (result.channelId) {
     const ch = staff.guild.channels.cache.get(result.channelId);
     if (ch) {
-      await (ch as import("discord.js").TextChannel)
-        .send(`This leave request is **${result.status}**. This channel will be deleted in 15 seconds.`)
-        .catch(() => {});
-      setTimeout(() => {
-        ch.delete("Leave request resolved").catch(() => {});
-      }, 15_000);
+      if (approve) {
+        await (ch as import("discord.js").TextChannel)
+          .send(`This leave request is **${result.status}**. This channel will be deleted in 15 seconds.`)
+          .catch(() => {});
+        setTimeout(() => {
+          ch.delete("Leave request resolved").catch(() => {});
+        }, 15_000);
+      } else {
+        const hours = rejectCloseHours();
+        const at = new Date(Date.now() + hours * 3_600_000);
+        await scheduleLeaveChannelClose(staff.guild.id, result.channelId, at)
+          .catch((err) => logger.warn({ err, leave: id }, "Could not schedule the leave channel close"));
+        await (ch as import("discord.js").TextChannel)
+          .send(`This leave request is **${result.status}**. This channel stays open for ${hours} hours so you can read the reason and ask questions, then it is deleted (${formatInTz(at)}).`)
+          .catch(() => {});
+      }
     }
   }
 
