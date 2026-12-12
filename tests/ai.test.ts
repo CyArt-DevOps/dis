@@ -235,32 +235,54 @@ describe("decideLeave", () => {
     const two = await decideLeave(leave({ type: "sick", reason: "fever", endAt: at("2026-12-10") }), [], { llm: new FakeLlm([fits]) });
     expect(two.outcome).toBe("ask_document");
   });
-  it("valid certificate → approve; missing reg no → ask re-upload; exhausted → reject", async () => {
+  // documents are read by OCR (fake reader here; real OCRia-nano in leaveOcr.test.ts) + fixed rules
+  const CERT = "CITY CARE HOSPITAL\nDr. Anil Mehta, MBBS  Reg. No. MMC/2011/04567\nMEDICAL CERTIFICATE\nThis is to certify that Asha Verma was under my treatment for viral fever and is advised rest from 09/12/2026 to 10/12/2026.";
+  const reader = (text: string, confidence = 0.97) => ({
+    calls: 0,
+    async read() { this.calls++; return { text, lines: text.split("\n").map((t) => ({ text: t, confidence })), confidence, chars: text.replace(/\s/g, "").length }; },
+  });
+  const failing = { async read(): Promise<never> { throw new Error("model not pulled"); } };
+  it("valid certificate → approve; missing reg no → re-upload, then exception; another name → re-upload, then reject", async () => {
     const doc = { mediaType: "image/png", base64: "AAAA" };
-    const cert = { isMedicalCertificate: true, patientName: "A", nameMatches: "yes", coversFrom: "2026-12-09", coversTo: "2026-12-10", doctorOrClinic: "City Clinic", registrationNumber: "MH123", legible: true };
     const base = leave({ type: "sick", reason: "fever", endAt: at("2026-12-10"), document: doc });
-    expect((await decideLeave(base, [], { llm: new FakeLlm([fits, cert]) })).outcome).toBe("approve");
-    const noReg = { ...cert, registrationNumber: "" };
-    expect((await decideLeave(base, [], { llm: new FakeLlm([fits, noReg]) })).outcome).toBe("ask_document");
-    expect((await decideLeave({ ...base, documentAttempts: 2 }, [], { llm: new FakeLlm([fits, noReg]) })).outcome).toBe("reject");
-    const unclear = { ...cert, nameMatches: "unclear" };
-    expect((await decideLeave({ ...base, internName: "Asha" }, [], { llm: new FakeLlm([fits, unclear]) })).outcome).toBe("ask_document");
-    const noName = await decideLeave(base, [], { llm: new FakeLlm([fits, unclear]) });
-    expect(noName.outcome).toBe("approve");
+    expect((await decideLeave(base, [], { llm: new FakeLlm([fits]), ocr: reader(CERT) })).outcome).toBe("approve");
+    const noReg = CERT.replace("Reg. No. MMC/2011/04567", "");
+    expect((await decideLeave(base, [], { llm: new FakeLlm([fits]), ocr: reader(noReg) })).outcome).toBe("ask_document");
+    expect((await decideLeave({ ...base, documentAttempts: 2 }, [], { llm: new FakeLlm([fits]), ocr: reader(noReg) })).outcome).toBe("exception");
+    expect((await decideLeave({ ...base, internName: "Rahul Kumar", documentAttempts: 2 }, [], { llm: new FakeLlm([fits]), ocr: reader(CERT) })).outcome).toBe("reject");
+    // printed letterhead, handwritten body OCR did not read: never a reject
+    const blank = "CITY CARE HOSPITAL\nDr. Anil Mehta, MBBS  Reg. No. MMC/2011/04567\nMEDICAL CERTIFICATE\nThis is to certify that ______________ was under my treatment and is advised rest.";
+    expect((await decideLeave({ ...base, internName: "Rahul Kumar", documentAttempts: 2 }, [], { llm: new FakeLlm([fits]), ocr: reader(blank, 0.99) })).outcome).toBe("exception");
+    expect((await decideLeave({ ...base, internName: "Asha Verma" }, [], { llm: new FakeLlm([fits]), ocr: reader(CERT) })).outcome).toBe("approve");
+    expect((await decideLeave({ ...base, internName: "Rahul Kumar" }, [], { llm: new FakeLlm([fits]), ocr: reader(CERT) })).outcome).toBe("ask_document");
+    const noName = await decideLeave(base, [], { llm: new FakeLlm([fits]), ocr: reader(CERT) });
     expect(noName.trail.join(" ")).toMatch(/name not checked/);
   });
-  it("certificate without a model → exception", async () => {
-    const d = await decideLeave(leave({ type: "sick", endAt: at("2026-12-10"), document: { mediaType: "image/png", base64: "A" } }), [], { llm: new NoLlm() });
+  it("certificate that does not cover the leave days → ask re-upload", async () => {
+    const short = CERT.replace("to 10/12/2026", "to 09/12/2026");
+    const d = await decideLeave(leave({ type: "sick", reason: "fever", endAt: at("2026-12-10"), document: { mediaType: "image/png", base64: "A" } }), [], { llm: new FakeLlm([fits]), ocr: reader(short) });
+    expect(d.outcome).toBe("ask_document");
+    expect(d.message).toMatch(/2026-12-09 to 2026-12-09/);
+  });
+  it("a weak OCR read is never a reject: re-upload, then exception", async () => {
+    const base = leave({ type: "sick", reason: "fever", endAt: at("2026-12-10"), internName: "Rahul Kumar", document: { mediaType: "image/png", base64: "A" } });
+    expect((await decideLeave(base, [], { llm: new FakeLlm([fits]), ocr: reader(CERT, 0.5) })).outcome).toBe("ask_document");
+    expect((await decideLeave({ ...base, documentAttempts: 2 }, [], { llm: new FakeLlm([fits]), ocr: reader(CERT, 0.5) })).outcome).toBe("exception");
+    // readable but not sure (0.7): another name is "unclear", not "no"
+    expect((await decideLeave({ ...base, documentAttempts: 2 }, [], { llm: new FakeLlm([fits]), ocr: reader(CERT, 0.7) })).outcome).toBe("exception");
+  });
+  it("certificate without OCR → exception", async () => {
+    const d = await decideLeave(leave({ type: "sick", endAt: at("2026-12-10"), document: { mediaType: "image/png", base64: "A" } }), [], { llm: new NoLlm(), ocr: failing });
     expect(d.outcome).toBe("exception");
   });
   it("exam: late → exception; timetable → only exam days", async () => {
     const late = await decideLeave(leave({ type: "exam", createdAt: at("2026-12-08") }), [], { llm: new NoLlm() });
     expect(late.outcome).toBe("exception");
-    const tt = { isExamTimetable: true, examDates: ["2026-12-14", "2026-12-16"], legible: true };
+    const tt = "SAVITRIBAI PHULE PUNE UNIVERSITY\nExamination Time Table\nDate Day Subject\n14/12/2026 Monday Machine Learning\n16/12/2026 Wednesday Cloud Computing";
     const d = await decideLeave(
-      leave({ type: "exam", reason: "semester exams", startAt: at("2026-12-14"), endAt: at("2026-12-17"), createdAt: at("2026-12-07"), document: { mediaType: "image/png", base64: "A" } }),
+      leave({ type: "exam", reason: "semester exams", startAt: at("2026-12-14"), endAt: at("2026-12-17"), createdAt: at("2026-12-07"), document: { mediaType: "application/pdf", base64: "A" } }),
       [],
-      { llm: new FakeLlm([{ ...fits, suggestedType: "exam" }, tt]) }
+      { llm: new FakeLlm([{ ...fits, suggestedType: "exam" }]), ocr: reader(tt) }
     );
     expect(d.outcome).toBe("approve");
     expect(d.approvedDays).toEqual(["2026-12-14", "2026-12-16"]);
