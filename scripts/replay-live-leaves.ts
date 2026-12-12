@@ -1,7 +1,7 @@
 /**
  * Replay live leave tickets on the TEST server, to see how the automatic leave review performs on real data.
  *
- *   npx tsx --env-file=.env scripts/replay-live-leaves.ts <export dir> [--decide]
+ *   npx tsx --env-file=.env scripts/replay-live-leaves.ts <export dir>      then restart the bot (LEAVE_AUTO=true)
  *
  * <export dir> comes from a read-only export of the live bot (leaves.json, members.json,
  * pending/<liveId>/messages.json + the files interns uploaded).
@@ -10,8 +10,8 @@
  *   • every non-pending live request is copied as history (no channel), so "1 per month" limits count right
  *   • every pending live request gets a thread in the hidden live-leave-replay channel with its card, the intern's
  *     messages and documents, and a pending local row (original dates and request time)
- *   • --decide: the automatic reviewer decides each one; approve / reject set the status and the decision is
- *     posted in the channel. Channels are NEVER closed, nobody is DMed, real interns are never mentioned.
+ *   • the bot (LEAVE_AUTO=true) then reviews them like real tickets; rows are marked "replayRow:<id>" so decisions
+ *     stay in the thread: no DM, no channel close, no Team Lead note, and the tester may answer for the intern.
  *   • the prior-notice rule is judged from the time the intern actually raised the request, not from today.
  * Re-running skips live ids already copied (BotSetting "replay:<liveId>").
  */
@@ -20,12 +20,10 @@ import { join } from "node:path";
 import { REST } from "@discordjs/rest";
 import { Routes, ChannelType, PermissionFlagsBits } from "discord-api-types/v10";
 import { PrismaClient } from "@prisma/client";
-import { decideLeave } from "../src/ai/leaveDecider.js";
 
 const TEST_GUILD = "1434836356147839048";
 const dir: string = process.argv[2] ?? "";
-const DECIDE = process.argv.includes("--decide");
-if (!dir) throw new Error("usage: replay-live-leaves.ts <export dir> [--decide]");
+if (!dir) throw new Error("usage: replay-live-leaves.ts <export dir>");
 if (process.env.DISCORD_GUILD_ID !== TEST_GUILD) throw new Error("refusing: DISCORD_GUILD_ID is not the test server");
 if (!/\/dis_local(\?|$)/.test(process.env.DATABASE_URL ?? "")) throw new Error("refusing: DATABASE_URL is not dis_local");
 
@@ -101,6 +99,8 @@ async function main() {
     const name = names.get(l.userId) ?? "Intern";
     const ch = { id: await openThread(`#${l.id} ${l.halfDay ? "half day" : l.type} · ${name}`) };
     const row = await copyRow(l, "pending", ch.id);
+    // the bot treats this row as a replay: decisions only in the thread, no DM, no close, anyone may answer
+    await prisma.botSetting.upsert({ where: { key: `replayRow:${row.id}` }, create: { key: `replayRow:${row.id}`, value: String(l.id) }, update: { value: String(l.id) } });
     const half = l.halfDay ? ` (half day ${l.halfStart}–${l.halfEnd})` : "";
     await send(ch.id, [
       `**Live leave #${l.id} → test #${row.id}** · ${name}`,
@@ -120,35 +120,7 @@ async function main() {
     opened++;
   }
   console.log(JSON.stringify({ history, opened }));
-  if (!DECIDE) return;
-
-  // 3. decide every replayed pending request
-  const me = (await rest.get(Routes.user("@me"))) as { id: string };
-  const out: Record<string, number> = {};
-  for (const l of pending) {
-    const id = await mapped(l.id);
-    const row = id ? await prisma.leaveRequest.findUnique({ where: { id } }) : null;
-    if (!row || row.status !== "pending") continue;
-    const mfile = join(dir, "pending", String(l.id), "messages.json");
-    const msgs: Msg[] = existsSync(mfile) ? JSON.parse(readFileSync(mfile, "utf8")) : [];
-    // the intern's most recent readable upload
-    const doc = msgs.filter((m) => m.author === l.userId).flatMap((m) => m.attachments).filter((a) => a.file && /\.(png|jpe?g|webp|pdf)$/i.test(a.name)).pop();
-    const prior = await prisma.leaveRequest.findMany({ where: { guildId: TEST_GUILD, userId: l.userId, id: { not: row.id } }, select: { type: true, startAt: true, status: true } });
-    const d = await decideLeave({
-      id: row.id, type: (l.halfDay ? "half_day" : l.type) as never, startAt: row.startAt, endAt: row.endAt, reason: row.reason,
-      createdAt: row.createdAt, internName: names.get(l.userId),
-      document: doc ? { mediaType: doc.type?.split(";")[0] || (doc.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png"), base64: readFileSync(join(dir, "pending", String(l.id), doc.file!)).toString("base64") } : undefined,
-    }, prior);
-    out[d.outcome] = (out[d.outcome] ?? 0) + 1;
-    if (d.outcome === "approve" || d.outcome === "reject") {
-      await prisma.leaveRequest.update({ where: { id: row.id }, data: {
-        status: d.outcome === "approve" ? "approved" : "rejected", reviewedById: me.id, reviewedAt: new Date(),
-        approvedDays: d.outcome === "approve" && d.approvedDays?.length ? d.approvedDays.join(",") : null } });
-    }
-    const label = { approve: "✅ APPROVED", reject: "❌ REJECTED", ask_document: "📎 ASKS FOR A DOCUMENT", exception: "🙋 PASSED TO HR" }[d.outcome];
-    await send(row.channelId!, `**Automatic decision: ${label}**\n${d.message}\n\n_How it decided:_\n${d.trail.map((t) => `• ${t}`).join("\n")}\n_(Replay: this channel stays open; nobody was messaged.)_`);
-  }
-  console.log(JSON.stringify({ decided: out }));
+  console.log("Now restart the bot with LEAVE_AUTO=true: it reviews these pending requests itself (documents in the thread, subjects asked, Agree / Disagree offers).");
 }
 
 main().catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => prisma.$disconnect());

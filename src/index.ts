@@ -52,7 +52,7 @@ import { scheduleModalHandler } from "./interactions/schedule.js";
 import { connectDb, disconnectDb } from "./core/db.js";
 import { runShutdown } from "./core/shutdown.js";
 import { startDashboard, stopDashboard } from "./web/server.js";
-import { onLeaveChannelMessage, reviewPendingLeaves } from "./interactions/leaveAuto.js";
+import { leaveOfferHandler, onLeaveChannelMessage, reviewPendingLeaves } from "./interactions/leaveAuto.js";
 import { startLeaveCloseSweep } from "./services/leaveChannelClose.js";
 
 /**
@@ -96,6 +96,7 @@ async function main() {
   for (const h of passwordResetHandlers) registry.registerHandler(h);
   for (const h of ticketHandlers) registry.registerHandler(h);
   for (const h of leaveHandlers) registry.registerHandler(h);
+  registry.registerHandler(leaveOfferHandler);
   for (const h of tenureHandlers) registry.registerHandler(h);
   registry.registerHandler(projectWizardHandler);
   registry.registerHandler(meetingPeopleSelectHandler);

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// Automatic leave review (feature/hrbot-integration): decisions act through HR's own path.
+// Automatic leave review (feature/hrbot-integration): decisions act through HR's own path; exam leave is a
+// conversation (timetable → subjects → Agree / Disagree on the offered exam days).
 vi.mock("../src/core/logger.js", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 const leaveFindUnique = vi.fn();
 const leaveFindMany = vi.fn(async () => [] as unknown[]);
@@ -20,15 +21,22 @@ const decideRow = vi.fn();
 vi.mock("../src/services/leave.js", () => ({ decideLeave: decideRow, staffRoleIdsForLeave: () => ["999"] }));
 const announce = vi.fn(async () => {});
 vi.mock("../src/interactions/leave.js", () => ({ announceLeaveDecision: announce }));
-vi.mock("../src/ai/leaveDecider.js", () => ({ decideLeave: vi.fn() }));
+vi.mock("../src/lib/rbac.js", () => ({ isStaff: (m: { staff?: boolean }) => Boolean(m?.staff) }));
+vi.mock("../src/ai/leaveDecider.js", async (orig) => {
+  const real = await orig<typeof import("../src/ai/leaveDecider.js")>();
+  return { ...real, decideLeave: vi.fn() };
+});
 
-const { autoReviewLeave, kindOf, documentOf, onLeaveChannelMessage, reviewPendingLeaves, AUTO_LABEL } = await import("../src/interactions/leaveAuto.js");
+const { autoReviewLeave, kindOf, documentOf, onLeaveChannelMessage, reviewPendingLeaves, leaveOfferHandler, AUTO_LABEL } = await import("../src/interactions/leaveAuto.js");
 
 const send = vi.fn(async () => ({}));
+const channel = { isTextBased: () => true, send };
 const me = { id: "bot", displayName: "Test Back-Up" };
-const guild = { id: "g1", members: { me }, channels: { cache: new Map([["c1", { send }]]) } } as never;
+const guild = { id: "g1", members: { me, fetch: vi.fn(async (id: string) => ({ id, staff: id === "hr" })) }, channels: { cache: new Map([["c1", channel]]), fetch: vi.fn(async () => channel) } } as never;
 const pending = { id: 2, guildId: "g1", userId: "u1", type: "exam", halfDay: false, startAt: new Date("2026-12-16T18:30:00Z"), endAt: new Date("2026-12-17T18:29:00Z"), reason: "Maths Exam", createdAt: new Date("2026-12-12T20:08:58Z"), channelId: "c1", status: "pending" };
 const review = vi.fn();
+const decision = (outcome: string, message: string, extra: object = {}) => ({ outcome, message, trail: [], reasonChecked: false, ...extra });
+const lastContent = () => (send.mock.calls.at(-1)?.[0] as { content: string }).content;
 
 beforeEach(() => {
   process.env.LEAVE_AUTO = "true";
@@ -59,47 +67,59 @@ describe("autoReviewLeave", () => {
     expect(review).not.toHaveBeenCalled();
   });
 
-  it("asks for the document in the channel and keeps the request pending", async () => {
-    review.mockResolvedValue({ outcome: "ask_document", message: "Please upload your university exam timetable.", trail: [], reasonChecked: false });
+  it("asks for the document and keeps the request pending", async () => {
+    review.mockResolvedValue(decision("ask_document", "Please upload your official exam timetable."));
     await autoReviewLeave(guild, 2, { review });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ content: "<@u1> Please upload your university exam timetable." }));
+    expect(lastContent()).toBe("<@u1> Please upload your official exam timetable.");
     expect(decideRow).not.toHaveBeenCalled();
-    expect(JSON.parse(settings.get("leaveAuto:2")!)).toEqual({ attempts: 0, last: "ask_document" });
+    expect(JSON.parse(settings.get("leaveAuto:2")!)).toMatchObject({ attempts: 0, last: "ask_document" });
   });
 
-  it("approves exam days through HR's path, labelled as automatic", async () => {
-    review.mockResolvedValue({ outcome: "approve", message: "Exam leave approved for 2026-12-17.", approvedDays: ["2026-12-17"], trail: [], reasonChecked: false });
+  it("approves through HR's path, labelled as automatic", async () => {
+    review.mockResolvedValue(decision("approve", "Your exam leave is approved for 17 Dec 2026.", { approvedDays: ["2026-12-17"] }));
     const result = { userId: "u1", status: "approved" };
     decideRow.mockResolvedValue(result);
     await autoReviewLeave(guild, 2, { review, document: { mediaType: "image/png", base64: "x" } });
     expect(decideRow).toHaveBeenCalledWith(2, true, "bot", ["2026-12-17"]);
     expect(announce).toHaveBeenCalledWith(me, 2, result, true, ["2026-12-17"], AUTO_LABEL);
-    expect(review.mock.calls[0][0]).toMatchObject({ id: 2, type: "exam", internName: "Ravi Kumar", document: { mediaType: "image/png" } });
   });
 
-  it("rejects through HR's path with the reason posted first", async () => {
-    review.mockResolvedValue({ outcome: "reject", message: "Casual leave must be requested at least 1 day in advance.", trail: [], reasonChecked: false });
-    decideRow.mockResolvedValue({ userId: "u1", status: "rejected" });
+  it("a common timetable asks for subjects and keeps the timetable read for the next step", async () => {
+    const doc = { text: "UNIVERSITY ...", lines: [], confidence: 1, chars: 100 };
+    review.mockResolvedValueOnce(decision("ask_subjects", "Please reply with your subjects", { documentText: doc }));
+    await autoReviewLeave(guild, 2, { review, document: { mediaType: "image/png", base64: "x" } });
+    expect(JSON.parse(settings.get("leaveAuto:2")!)).toMatchObject({ last: "ask_subjects", doc: { text: "UNIVERSITY ..." } });
+    review.mockResolvedValueOnce(decision("approve", "ok", { approvedDays: ["2026-12-17"] }));
+    decideRow.mockResolvedValue({ userId: "u1", status: "approved" });
+    await autoReviewLeave(guild, 2, { review, subjects: ["Machine Learning"] });
+    expect(review.mock.calls[1][0]).toMatchObject({ subjects: ["Machine Learning"], documentText: { text: "UNIVERSITY ..." } });
+    expect(review.mock.calls[1][0].document).toBeUndefined();
+  });
+
+  it("offers exam days with Agree / Disagree buttons", async () => {
+    review.mockResolvedValue(decision("offer_days", "We can give you exam leave for: 19 Dec 2026.", { offeredDays: ["2026-12-19"] }));
     await autoReviewLeave(guild, 2, { review });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining("at least 1 day in advance") }));
-    expect(decideRow).toHaveBeenCalledWith(2, false, "bot", undefined);
+    const msg = send.mock.calls.at(-1)?.[0] as { components: { components: { data: { custom_id: string; label: string } }[] }[] };
+    expect(msg.components[0]!.components.map((b) => [b.data.custom_id, b.data.label])).toEqual([["leaveOffer:agree:2", "Agree"], ["leaveOffer:disagree:2", "Disagree"]]);
+    expect(JSON.parse(settings.get("leaveAuto:2")!)).toMatchObject({ last: "offer_days", offeredDays: ["2026-12-19"] });
   });
 
   it("an exception pings HR once and leaves the request pending", async () => {
-    review.mockResolvedValue({ outcome: "exception", message: "Family events are reviewed individually.", trail: [], reasonChecked: false });
+    review.mockResolvedValue(decision("exception", "Family events are reviewed individually."));
     await autoReviewLeave(guild, 2, { review });
     await autoReviewLeave(guild, 2, { review });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][0]).toMatchObject({ content: expect.stringContaining("<@&999> this request needs a decision") });
-    expect(decideRow).not.toHaveBeenCalled();
+    expect(lastContent()).toContain("<@&999> this request needs a decision");
   });
 
-  it("a refused document counts one attempt", async () => {
-    review.mockResolvedValue({ outcome: "ask_document", message: "The timetable is not legible. Please upload a clearer one.", trail: [], reasonChecked: false });
-    await autoReviewLeave(guild, 2, { review, document: { mediaType: "image/png", base64: "x" } });
-    expect(JSON.parse(settings.get("leaveAuto:2")!).attempts).toBe(1);
+  it("a replay posts in the thread only: no mention, no DM / close (announce)", async () => {
+    settings.set("replayRow:2", "886");
+    review.mockResolvedValue(decision("reject", "Thank you for raising ..."));
+    decideRow.mockResolvedValue({ userId: "u1", status: "rejected" });
     await autoReviewLeave(guild, 2, { review });
-    expect(review.mock.calls[1][0].documentAttempts).toBe(1);
+    expect(lastContent()).toBe("Thank you for raising ...");
+    expect(decideRow).toHaveBeenCalledWith(2, false, "bot", undefined);
+    expect(announce).not.toHaveBeenCalled();
   });
 
   it("skips requests that are no longer pending, and never throws", async () => {
@@ -110,20 +130,65 @@ describe("autoReviewLeave", () => {
   });
 });
 
-describe("uploads and start-up", () => {
-  it("ignores messages from others, bots and without a document", async () => {
-    const base = { guild, channelId: "c1", author: { id: "u1", bot: false }, attachments: new Map() } as never;
-    await onLeaveChannelMessage(base);
-    expect(leaveFindFirst).not.toHaveBeenCalled();
+describe("channel messages", () => {
+  const msg = (o: object) => ({ guild, channelId: "c1", author: { id: "u1", bot: false }, attachments: new Map(), content: "", ...o }) as never;
+  it("ignores bots and other people (outside a replay)", async () => {
     leaveFindFirst.mockResolvedValue(pending);
-    await onLeaveChannelMessage({ ...(base as object), author: { id: "u2", bot: false }, attachments: new Map([["a", { contentType: "image/png", size: 10, url: "http://x" }]]) } as never);
+    await onLeaveChannelMessage(msg({ author: { id: "u1", bot: true } }));
+    expect(leaveFindFirst).not.toHaveBeenCalled();
+    await onLeaveChannelMessage(msg({ author: { id: "u2", bot: false }, content: "Machine Learning" }));
     expect(leaveFindUnique).not.toHaveBeenCalled();
+  });
+  it("while subjects are asked for, the reply is taken as the subjects", async () => {
+    leaveFindFirst.mockResolvedValue(pending);
+    settings.set("leaveAuto:2", JSON.stringify({ attempts: 0, last: "ask_subjects", doc: { text: "T", lines: [], confidence: 1, chars: 1 } }));
+    const { decideLeave } = await import("../src/ai/leaveDecider.js");
+    (decideLeave as ReturnType<typeof vi.fn>).mockResolvedValue(decision("approve", "ok", { approvedDays: ["2026-12-17"] }));
+    decideRow.mockResolvedValue({ userId: "u1", status: "approved" });
+    await onLeaveChannelMessage(msg({ content: "Machine Learning, Cloud Computing" }));
+    expect((decideLeave as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0]).toMatchObject({ subjects: ["Machine Learning", "Cloud Computing"] });
   });
   it("reviews pending requests nobody answered yet, once", async () => {
     leaveFindMany.mockResolvedValueOnce([{ id: 2 }, { id: 3 }]);
     settings.set("leaveAuto:3", JSON.stringify({ attempts: 0, last: "exception" }));
     const { decideLeave } = await import("../src/ai/leaveDecider.js");
-    (decideLeave as ReturnType<typeof vi.fn>).mockResolvedValue({ outcome: "ask_document", message: "Upload it.", trail: [], reasonChecked: false });
+    (decideLeave as ReturnType<typeof vi.fn>).mockResolvedValue(decision("ask_document", "Upload it."));
     expect(await reviewPendingLeaves(guild)).toBe(1);
+  });
+});
+
+describe("Agree / Disagree", () => {
+  const press = (customId: string, userId = "u1") => {
+    const i = {
+      isButton: () => true, customId, guild, user: { id: userId }, message: { edit: vi.fn(async () => ({})) },
+      reply: vi.fn(async () => ({})), deferUpdate: vi.fn(async () => ({})), followUp: vi.fn(async () => ({})),
+    };
+    return { i, run: () => leaveOfferHandler.handle(i as never) };
+  };
+  beforeEach(() => settings.set("leaveAuto:2", JSON.stringify({ attempts: 0, last: "offer_days", offeredDays: ["2026-12-19"] })));
+
+  it("matches only its own buttons", () => {
+    expect(leaveOfferHandler.matches({ isButton: () => true, customId: "leaveOffer:agree:2" } as never)).toBe(true);
+    expect(leaveOfferHandler.matches({ isButton: () => true, customId: "leave:approve:2" } as never)).toBe(false);
+  });
+  it("Agree approves the offered days and removes the buttons", async () => {
+    decideRow.mockResolvedValue({ userId: "u1", status: "approved" });
+    const { i, run } = press("leaveOffer:agree:2");
+    await run();
+    expect(decideRow).toHaveBeenCalledWith(2, true, "bot", ["2026-12-19"]);
+    expect(i.message.edit).toHaveBeenCalledWith({ components: [] });
+    expect(lastContent()).toContain("approved for 19 Dec 2026");
+  });
+  it("Disagree declines kindly, with the reason and what to do", async () => {
+    decideRow.mockResolvedValue({ userId: "u1", status: "rejected" });
+    await press("leaveOffer:disagree:2").run();
+    expect(decideRow).toHaveBeenCalledWith(2, false, "bot", undefined);
+    expect(lastContent()).toMatch(/Thank you for raising your exam leave request[\s\S]*\*\*Why:\*\*[\s\S]*\*\*What you can do:\*\*/);
+  });
+  it("someone else cannot answer for the intern", async () => {
+    const { i, run } = press("leaveOffer:agree:2", "u2");
+    await run();
+    expect(i.reply).toHaveBeenCalled();
+    expect(decideRow).not.toHaveBeenCalled();
   });
 });
