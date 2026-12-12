@@ -1,41 +1,52 @@
 import { classifyByRules } from "./ticketAgent.js";
-const HANDOVER = /\bhand\s?-?\s?over\b|\bknowledge transfer\b|\bKT (meeting|session)\b/i;
-const MEETING = /\b(meet\w*|schedul\w*|call|session|slot)\b/i;
-/** "handover is done, send my certificate" is a completion request, not a meeting request */
-const HANDOVER_DONE = /\bhanded over\b|\bhand\s?-?\s?over\w*\b(\s+\w+){0,3}\s+(done|completed|finished|over)\b/i;
-const COMPLETION = /\b(certificat\w*|lor|letter of recommendation|recommendation letter|experience letter|completion letter|internship completion|relieving letter)\b|\bcomplet\w*\b.{0,40}\b(certificat\w*|letter|internship)\b/i;
-const REFUND = /\b(refund\w*|deposit|security (amount|money|fee)|₹\s*500|500\s*(rs|rupees|inr))\b/i;
-const ACCOUNT = /(\/link\b|\/reset-password\b|\b(ems|portal|log\s?-?in|sign\s?-?in|password|credential\w*|alt(ernate)? account|second account|two accounts|my account|account (issue|problem|details))\b)/i;
-/** Account words also show up in leave / attendance tickets ("inactive on the portal"); those are not account problems. */
-const NOT_ACCOUNT = /\b(inactiv\w*|attendance|absent|leave|exam\w*|practical|holiday|github|git|repo\w*)\b/i;
+/** The ticket types of the shared classifier (kb/tickets/intents.json) this bot answers. */
+const KIND_OF = {
+    completion_letter: "completion",
+    deposit_refund: "refund",
+    account_access: "alt_account",
+    handover_meeting: "handover",
+};
 /**
- * Pure. Which of the four kinds a ticket is, or null for "leave it to staff".
- * The subject decides first; the details are read only when the subject says nothing we answer (long details
- * mention many things in passing). Sensitive matters and quitting are checked on the whole text.
+ * A second topic: in the classifier's `also`, or the runner-up scoring above the classifier's own "sure"
+ * level (0.45) with some of its words in the text. `also` alone misses "Completion Certificate and Security
+ * Deposit Refund" (the refund wins by too much), so the deposit would never be passed on.
  */
-export function classifyTicket(t) {
+const SECOND_TOPIC = 0.5;
+function asksToo(r, id) {
+    if (r.also.some((a) => a.id === id))
+        return true;
+    const second = r.ranked?.[1];
+    return second?.intent.id === id && second.fused >= SECOND_TOPIC && second.lex > 0;
+}
+function fromIntent(r) {
+    if (!r)
+        return { kind: null, why: "classifier unsure" };
+    const main = r.intent.id;
+    // a certificate and the deposit in one ticket: the completion answer, with the refund passed on too
+    if (main === "completion_letter") {
+        const alsoRefund = asksToo(r, "deposit_refund");
+        return { kind: "completion", alsoRefund, why: alsoRefund ? "completion letter + refund" : "completion letter" };
+    }
+    if (main === "deposit_refund" && asksToo(r, "completion_letter"))
+        return { kind: "completion", alsoRefund: true, why: "refund + completion letter" };
+    const kind = KIND_OF[main];
+    return kind ? { kind, why: main } : { kind: null, why: `no automatic answer (${main})` };
+}
+/**
+ * Pure. Which of the four kinds a ticket is, or null for "leave it to staff". The ticket type comes from the
+ * shared classifier (`intentOf`, BM25 + local embeddings) on the subject and the form details; when that is
+ * unsure, on the subject alone. Sensitive matters and quitting (rules over the whole text) always stay with a
+ * person. Misread tickets are fixed by adding phrasings to kb/tickets/intents.json.
+ */
+export function classifyTicket(t, intentOf) {
     const base = classifyByRules({ subject: t.subject, messages: t.messages });
     if (base === "sensitive")
         return { kind: null, why: "sensitive topic" };
     if (base === "discontinuation")
         return { kind: null, why: "discontinuation" };
-    const bySubject = classifyText(t.subject);
-    if (bySubject.kind || !t.messages.some((m) => m.trim()))
-        return bySubject;
-    return classifyText([t.subject, ...t.messages].join("\n"));
-}
-function classifyText(text) {
-    if (HANDOVER.test(text) && MEETING.test(text) && !HANDOVER_DONE.test(text))
-        return { kind: "handover", why: "handover meeting" };
-    const completion = COMPLETION.test(text);
-    const refund = REFUND.test(text);
-    if (completion)
-        return { kind: "completion", alsoRefund: refund, why: refund ? "completion letter + refund" : "completion letter" };
-    if (refund)
-        return { kind: "refund", why: "deposit refund" };
-    if (ACCOUNT.test(text) && !NOT_ACCOUNT.test(text))
-        return { kind: "alt_account", why: "EMS / account access" };
-    return { kind: null, why: "no automatic answer" };
+    const details = t.messages.filter((m) => m.trim());
+    const full = details.length ? intentOf([t.subject, ...details].join("\n")) : null;
+    return fromIntent(full ?? intentOf(t.subject));
 }
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 /** Pure. The project named in free text (by name or key, ignoring spaces and case); longest name wins. */
