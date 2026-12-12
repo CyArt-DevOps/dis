@@ -2,10 +2,12 @@
 
 Production target for the CyArt intern bot and its dashboard.
 
+> MonkeyBytes announced closure on 2026-11-30. Plan a new host before then.
+
 | Piece | Value |
 |---|---|
-| Panel | https://dash.monkey-network.xyz · server **Intern Bot** (`951e1887`) |
-| Allocation | `eu.monkey-network.xyz:5082` (1 of 1, EU NODE; was `us.monkey-network.xyz:5015` until 2026-11-02) |
+| Panel | https://dash.monkey-network.xyz · server **Intern Bot** (`d1b3b3fe`, was the Studio Bot server until 2026-11-16) |
+| Allocation | `us.monkey-network.xyz:8087` (1 of 1, USA NODE; EU NODE `eu.monkey-network.xyz:5082` decommissioned 2026-11, server `951e1887` gone) |
 | Repo | `https://github.com/CyArt-DevOps/dis` (public, branch `main`) |
 | Runtime | Pterodactyl Node.js egg, Docker image **Nodejs 25** |
 | Dashboard URL | https://dis.cyart.io |
@@ -31,7 +33,8 @@ drops it, so it never touches production.
 Sleep is the other hazard — a sleeping laptop stops recording attendance.
 
 > **The server id changes if MonkeyBytes recreates the container.** It was
-> `18955455` until a suspension in October 2026, then `951e1887`. A recreated
+> `18955455` until a suspension in October 2026, then `951e1887` (EU, removed
+> when the EU node closed), then `d1b3b3fe` from 2026-11-16. A recreated
 > container is empty: startup variables partly survive, but the repo must be
 > reinstalled, `.env` recreated, and the whitelabel domain re-added. The
 > database is unaffected — it lives in TiDB, which is the point of that move.
@@ -91,7 +94,7 @@ so one process covers both and fits the single allocated port.
 
 ## Cloudflare (done)
 
-- `dis.cyart.io` → **CNAME** → `eu.monkey-network.xyz`, **Proxied**
+- `dis.cyart.io` → **CNAME** → `usa.monkey-network.xyz` (the panel's node FQDN), **Proxied**
 - Configuration Rule *"dis.cyart.io - SSL Full for MonkeyBytes origin"*:
   `http.host eq "dis.cyart.io"` → SSL: **Full**
 
@@ -103,7 +106,7 @@ cyart.io hostnames rely on strict validation.
 
 Startup → `GIT REPO ADDRESS` = repo URL, `INSTALL BRANCH` = `main`,
 `MAIN FILE` = `dist/index.js`, `AUTO UPDATE` = on, `USER UPLOADED FILES` = off.
-Whitelabel → `dis.cyart.io` on port `5082`. If the server changes node, update this port and the Cloudflare CNAME.
+Whitelabel → `dis.cyart.io` on port `8087`. If the server changes node, update this port and the Cloudflare CNAME.
 
 ## Remaining steps (need credentials — do these yourself)
 
