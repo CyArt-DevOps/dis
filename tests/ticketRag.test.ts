@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { KnowledgeBase } from "../src/ai/rag.js";
-import { TicketRag, loadEmbedder, loadIntents, type TicketIntent } from "../src/ai/ticketRag.js";
+import { TicketRag, isVague, loadEmbedder, loadIntents, type TicketIntent } from "../src/ai/ticketRag.js";
 import type { Embedder } from "../src/ai/embed.js";
 import { PARAPHRASES } from "../scripts/eval-ticket-rag.js";
 
@@ -47,6 +47,12 @@ describe("ticket RAG (hybrid BM25 + embeddings)", () => {
   it("unsure (null) when two different types score too close", () => {
     const rag = new TicketRag(intents, empty, toy);
     expect(rag.classify("handover and deposit", { wLex: 0, minFused: 0.1, minMargin: 0.2 })).toBeNull();
+  });
+  it("a ticket that names no topic (\"Internship\", \"query\") is unsure", () => {
+    expect(isVague("Internship")).toBe(true);
+    expect(isVague("Regarding internship query")).toBe(true);
+    expect(isVague("Internship completion certificate")).toBe(false);
+    expect(new TicketRag(intents, empty, toy).classify("Internship")).toBeNull();
   });
   it("the shipped ticket types are well formed", () => {
     const list = loadIntents(KB);

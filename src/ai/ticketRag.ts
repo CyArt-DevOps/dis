@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Bm25, KnowledgeBase, rrf, type Chunk, type Hit } from "./rag.js";
+import { Bm25, KnowledgeBase, rrf, tokenize, type Chunk, type Hit } from "./rag.js";
 import { cosine, StaticEmbedder, type Embedder } from "./embed.js";
 
 /**
@@ -43,6 +43,14 @@ export function loadIntents(kbDir: string): TicketIntent[] {
 export function loadEmbedder(dir = process.env.TICKET_EMBED_DIR ?? join(process.cwd(), "models", "potion-base-8M")): Embedder | null {
   if (!existsSync(join(dir, "model.safetensors")) || !existsSync(join(dir, "tokenizer.json"))) return null;
   return new StaticEmbedder(dir);
+}
+
+/** Words that name no ticket topic on their own. */
+const VAGUE = new Set(["internship", "intern", "query", "issue", "problem", "help", "request", "doubt", "support", "ticket", "urgent", "important", "information", "info", "update", "regarding", "related", "concern", "question", "cyart"]);
+/** Pure. True when every word of the text is a vague one (or there are none). */
+export function isVague(text: string): boolean {
+  const words = tokenize(text);
+  return words.every((w) => VAGUE.has(w));
 }
 
 export class TicketRag {
@@ -92,6 +100,8 @@ export class TicketRag {
 
   /** The ticket type, or null when unsure (too weak, or too close to a different type). */
   classify(text: string, o: { wLex: number; minFused: number; minMargin: number; alsoWithin?: number } = TICKET_RAG): TicketClass | null {
+    // A ticket that only says "Internship" / "query" / "issue" names no topic: a person asks what it is about.
+    if (isVague(text)) return null;
     const ranked = this.scores(text, o.wLex);
     const [first, second] = ranked;
     if (!first) return null;

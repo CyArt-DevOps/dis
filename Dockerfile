@@ -29,6 +29,8 @@ RUN mkdir -p $TICKET_EMBED_DIR && node -e "const b='https://huggingface.co/minis
 # repo). Mount a volume here so projects created via /project create survive a
 # redeploy — otherwise a new image ships the seed and reverts them.
 COPY config ./config
+# ticket types and policy passages for the ticket RAG / automatic ticket answers (src/ai/ticketRag.ts)
+COPY kb ./kb
 VOLUME ["/app/config"]
 # Apply migrations on start, then launch the bot.
 CMD ["sh", "-c", "npx prisma migrate deploy && node dist/index.js"]
