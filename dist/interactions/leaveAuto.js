@@ -79,21 +79,29 @@ async function download(url, contentType, name) {
     const mediaType = (contentType ?? (name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png")).split(";")[0];
     return { mediaType, base64: bytes.toString("base64") };
 }
-/** The latest readable document already in the channel (the requester's; in a replay thread, any). */
-async function latestDocument(ch, userId, replay) {
+/**
+ * The readable documents already in the channel, newest first (the requester's; in a replay thread, any).
+ * Interns often upload the real timetable first and a photo or note later, so every one is tried.
+ */
+async function documentsIn(ch, userId, replay, max = 4) {
     if (!("messages" in ch))
-        return undefined;
+        return [];
     const msgs = await ch.messages.fetch({ limit: 50 }).catch(() => null);
     if (!msgs)
-        return undefined;
+        return [];
+    const out = [];
     for (const m of [...msgs.values()].sort((a, b) => b.createdTimestamp - a.createdTimestamp)) {
         if (!replay && m.author.id !== userId)
             continue;
-        const att = [...m.attachments.values()].find((a) => documentOf(a));
-        if (att)
-            return download(att.url, att.contentType, att.name).catch(() => undefined);
+        for (const att of m.attachments.values()) {
+            if (out.length >= max || !documentOf(att))
+                continue;
+            const d = await download(att.url, att.contentType, att.name).catch(() => null);
+            if (d)
+                out.push(d);
+        }
     }
-    return undefined;
+    return out;
 }
 async function post(ch, userId, replay, content, components = []) {
     if (!ch || !("send" in ch))
@@ -126,20 +134,36 @@ export async function autoReviewLeave(guild, id, opts = {}) {
         const state = await readState(id);
         const ch = await channelOf(guild, row.channelId);
         const subjects = opts.subjects ?? state.subjects;
-        let document = opts.document;
-        if (!document && !state.doc && opts.lookForDocument && ch)
-            document = await latestDocument(ch, row.userId, replay);
+        // Candidate documents: the new upload first, then the earlier ones in the channel (newest first).
+        const candidates = opts.document ? [opts.document] : [];
+        if ((opts.document || (opts.lookForDocument && !state.doc)) && ch) {
+            for (const d of await documentsIn(ch, row.userId, replay))
+                if (!candidates.some((c) => c.base64 === d.base64))
+                    candidates.push(d);
+        }
         const prior = (await prisma.leaveRequest.findMany({
             where: { guildId: row.guildId, userId: row.userId, id: { not: id } },
             select: { type: true, startAt: true, status: true },
         }));
         const member = await prisma.member.findUnique({ where: { id: row.userId }, select: { fullName: true } }).catch(() => null);
-        const decision = await (opts.review ?? reviewLeave)({
+        const decide = (document) => (opts.review ?? reviewLeave)({
             id, type: kindOf(row), startAt: row.startAt, endAt: row.endAt, reason: row.reason, createdAt: row.createdAt,
             internName: member?.fullName ?? undefined, document, documentAttempts: state.attempts, subjects,
             // a new upload replaces the timetable read earlier
             documentText: document ? undefined : state.doc,
         }, prior);
+        // Use the first document that can be decided on; only when none can, the newest one's answer stands.
+        let decision = await decide(candidates[0]);
+        let document = candidates[0];
+        for (const d of candidates.slice(1)) {
+            if (decision.outcome !== "ask_document")
+                break;
+            const next = await decide(d);
+            if (next.outcome !== "ask_document") {
+                decision = next;
+                document = d;
+            }
+        }
         logger.info({ leave: id, outcome: decision.outcome, trail: decision.trail }, "Leave reviewed automatically");
         const next = { attempts: state.attempts, last: decision.outcome, subjects, doc: decision.documentText ?? state.doc };
         if (decision.outcome === "approve" || decision.outcome === "reject") {
