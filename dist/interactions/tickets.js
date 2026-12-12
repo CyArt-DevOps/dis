@@ -5,6 +5,7 @@ import { prisma } from "../core/db.js";
 import { grantVoiceAccess, ticketTypeToOffice } from "../services/meeting.js";
 import { findProject } from "../config/loader.js";
 import { roleNames } from "../lib/names.js";
+import { startTicketAuto } from "./ticketAuto.js";
 function cid(i) {
     if (i.isButton() ||
         i.isStringSelectMenu() ||
@@ -120,8 +121,10 @@ export const modalHandler = {
                 staffOverride = [roleNames.projectTeamLead(p), "Manager", "Founder"];
         }
         try {
-            const { channelId } = await createTicket(i.guild, opener, type, subject, details, staffOverride);
+            const { channelId, ticketId } = await createTicket(i.guild, opener, type, subject, details, staffOverride);
             await i.editReply(`Ticket created: <#${channelId}>`);
+            // TICKET_AUTO: the bot answers completion / refund / account / handover tickets (never throws).
+            void startTicketAuto(i.guild, ticketId, { subject, details });
         }
         catch (err) {
             await i.editReply(`Failed: ${errorText(err)}`);
