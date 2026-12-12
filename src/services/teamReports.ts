@@ -1,0 +1,279 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Guild } from "discord.js";
+import { env } from "../config/env.js";
+import { prisma } from "../core/db.js";
+import { logger } from "../core/logger.js";
+import { botClient, botGuild } from "../core/botClient.js";
+import { notifyMember } from "./notify.js";
+import { emsPost, integrationEnabled } from "./emsClient.js";
+import { WARN_ACK_PREFIX } from "./warnings.js";
+
+/**
+ * Team reports (user rule 2026-12-13): a Team Lead, Co-Lead or Pod Representative says in a ticket that a team
+ * member is not working / inactive. EMS decides (api services/teamReports.js); the bot only acts on Discord:
+ *
+ *   reportInactiveMember(...)     entry point for the ticket flow: one EMS report per mentioned member, and the text
+ *                                 to post in the ticket. EMS checks the reporter's role over the member.
+ *   deliverTeamWarning(...)       EMS → POST /api/v1/team-warns: a Warn row (source "ems", kind "team") and the
+ *                                 warning DM with an Acknowledge button (private-thread fallback). The button is
+ *                                 handled by warnings.ts (warningAckHandler), which tells EMS (warning.acknowledged).
+ *   expireTeamWarning(uid)        EMS → POST /team-warns/:uid/expire at the deadline: closes the copy so the button
+ *                                 stops working, or answers "acknowledged" if it was pressed (EMS may not know yet).
+ *   ackTeamWarning(uid)           EMS → POST /team-warns/:uid/ack: acknowledged on the email page.
+ *   notifyReporter(...)           EMS → POST /team-reports/notify: an outcome in the reporter's ticket (DM if gone).
+ *
+ * Off unless TEAM_REPORTS_AUTO=true (EMS has its own switch with the same name).
+ */
+
+export const teamReportsOn = (): boolean => String(process.env.TEAM_REPORTS_AUTO ?? "").trim().toLowerCase() === "true";
+
+export class TeamReportError extends Error {
+  constructor(public readonly code: "bot_offline" | "not_found" | "not_deliverable", message: string) {
+    super(message);
+  }
+}
+
+// --------------------------------------------------------------- ticket entry
+
+/** Results EMS gives that mean "not acted on": the ticket goes to HR. */
+const TO_HR = new Set(["off", "not_allowed", "unknown_member", "unknown_reporter", "undelivered", "error"]);
+
+export interface InactiveReportInput {
+  /** Who opened / wrote the ticket (Discord id). */
+  reporterId: string;
+  /** The reported members (Discord ids), e.g. from mentionedMemberIds(text). Names alone are not matched: ask for @mentions. */
+  memberIds: string[];
+  /** What the reporter said (5–1500 characters), shown to the member as "What we were told". */
+  reason: string;
+  /** The ticket channel; EMS posts each later outcome there (acknowledged / removed / needs a person). */
+  ticketChannelId?: string | null;
+}
+
+export interface InactiveMemberResult {
+  memberId: string;
+  /** EMS result: warned | already_open | undelivered | off | not_allowed | unknown_member | unknown_reporter | member_not_current | self | error */
+  result: string;
+  message: string;
+  name?: string;
+}
+
+export interface InactiveReportOutcome {
+  /** false: switched off or nothing to act on; the caller handles the ticket as before (HR). */
+  handled: boolean;
+  /** At least one member was not acted on and needs HR. */
+  toHr: boolean;
+  results: InactiveMemberResult[];
+  /** Text for the ticket: one line per member. */
+  reply: string;
+}
+
+export const ASK_FOR_MENTIONS =
+  "Thank you for letting us know. Please mention each member who is not working with @ (for example @name) in this ticket, so we can reach them.";
+
+/** Pure. Discord user mentions in a message, in order, without duplicates (<@id> and <@!id>). */
+export function mentionedMemberIds(text: string, exclude: string[] = []): string[] {
+  const skip = new Set(exclude);
+  const out: string[] = [];
+  for (const m of String(text ?? "").matchAll(/<@!?(\d{15,25})>/g)) {
+    const id = m[1]!;
+    if (!skip.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Pure. The ticket reply for EMS's per-member results. */
+export function replyFor(results: InactiveMemberResult[]): string {
+  if (!results.length) return ASK_FOR_MENTIONS;
+  return results.map((r) => (results.length > 1 ? `• ${r.name ?? `<@${r.memberId}>`}: ${r.message}` : r.message)).join("\n");
+}
+
+/**
+ * Entry point for the ticket flow. Never throws: an EMS failure is returned as result "error" (toHr).
+ * At most 10 members per report.
+ */
+export async function reportInactiveMember(input: InactiveReportInput): Promise<InactiveReportOutcome> {
+  if (!teamReportsOn() || !integrationEnabled()) return { handled: false, toHr: true, results: [], reply: "" };
+  const reason = String(input.reason ?? "").trim().slice(0, 1500);
+  const ids = [...new Set(input.memberIds.filter((id) => /^\d{15,25}$/.test(id) && id !== input.reporterId))].slice(0, 10);
+  if (!ids.length) return { handled: true, toHr: false, results: [], reply: ASK_FOR_MENTIONS };
+  const results: InactiveMemberResult[] = [];
+  for (const memberId of ids) {
+    try {
+      const r = await emsPost<{ result: string; message: string; name?: string }>(
+        "/team-reports",
+        {
+          reporterDiscordId: input.reporterId,
+          memberDiscordId: memberId,
+          reason: reason.length >= 5 ? reason : "Reported as not taking part in the team's work.",
+          ticketRef: input.ticketChannelId ?? null,
+        },
+        25_000
+      );
+      results.push({ memberId, result: r.result, message: r.message, name: r.name });
+    } catch (err) {
+      logger.warn({ err, memberId }, "Team report: EMS call failed");
+      results.push({ memberId, result: "error", message: "We could not process this right now, so HR will look at it." });
+    }
+  }
+  const handled = results.some((r) => !["off"].includes(r.result));
+  return { handled, toHr: results.some((r) => TO_HR.has(r.result)), results, reply: replyFor(results) };
+}
+
+// --------------------------------------------------------------- EMS → bot
+
+export interface TeamWarnInput {
+  uid: string;
+  discordUserId: string;
+  title: string;
+  /** EMS's wording; "{deadline}" becomes the Discord timestamp of the deadline. */
+  body: string;
+  reason: string;
+  ackHours: number;
+}
+
+export interface TeamWarnDelivery {
+  delivered: boolean;
+  via: "dm" | "thread" | "none";
+  warnId: number;
+  deliveredAt: string | null;
+  ackDueAt: string | null;
+  reason?: string;
+}
+
+const OPEN_STATUSES = ["sent", "dm-failed"];
+
+function warningMessage(warnId: number, title: string, body: string, due: Date) {
+  const embed = new EmbedBuilder()
+    .setColor(0xf97316)
+    .setTitle(title.slice(0, 250))
+    .setDescription(body.replaceAll("{deadline}", `<t:${Math.floor(due.getTime() / 1000)}:f>`).slice(0, 4000))
+    .setFooter({ text: `Warning #${warnId}` })
+    .setTimestamp(new Date());
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`${WARN_ACK_PREFIX}${warnId}`).setLabel("Acknowledge").setStyle(ButtonStyle.Primary)
+  );
+  return { embed, row };
+}
+
+/**
+ * Deliver an EMS team-report warning. Idempotent on uid: a warning already delivered (or acknowledged) is never sent
+ * again; one that failed before is tried again.
+ */
+export async function deliverTeamWarning(input: TeamWarnInput, now = new Date()): Promise<TeamWarnDelivery> {
+  const guild = botGuild(env.DISCORD_GUILD_ID);
+  if (!guild || !botClient()) throw new TeamReportError("bot_offline", "The bot is offline; try again later.");
+  let w = await prisma.warn.findUnique({ where: { externalUid: input.uid } });
+  if (w && (w.status === "sent" || w.status === "acknowledged")) {
+    return { delivered: true, via: "dm", warnId: w.id, deliveredAt: w.sentAt?.toISOString() ?? null, ackDueAt: w.ackDueAt?.toISOString() ?? null };
+  }
+  if (w && !["proposed", "dm-failed"].includes(w.status)) {
+    return { delivered: false, via: "none", warnId: w.id, deliveredAt: null, ackDueAt: null, reason: `closed (${w.status})` };
+  }
+  if (!w) {
+    try {
+      w = await prisma.warn.create({
+        data: {
+          guildId: env.DISCORD_GUILD_ID,
+          userId: input.discordUserId,
+          modId: "ems",
+          source: "ems",
+          kind: "team",
+          status: "proposed",
+          issuedBy: "Team report (EMS)",
+          reason: input.reason.slice(0, 1500),
+          externalUid: input.uid,
+        },
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code !== "P2002") throw err;
+      w = await prisma.warn.findUnique({ where: { externalUid: input.uid } });
+      if (!w) throw err;
+      return deliverTeamWarning(input, now);
+    }
+  }
+  const due = new Date(now.getTime() + input.ackHours * 3600_000);
+  const { embed, row } = warningMessage(w.id, input.title, input.body, due);
+  const delivery = await notifyMember(guild, input.discordUserId, { embeds: [embed], components: [row], threadName: `Warning #${w.id}` });
+  if (delivery.via === "none") {
+    await prisma.warn.update({ where: { id: w.id }, data: { status: "dm-failed" } });
+    logger.warn({ warn: w.id }, "Team-report warning could not be delivered");
+    return { delivered: false, via: "none", warnId: w.id, deliveredAt: null, ackDueAt: null, reason: "not_deliverable" };
+  }
+  await prisma.warn.update({
+    where: { id: w.id },
+    data: { status: "sent", sentAt: now, ackDueAt: due, dmChannelId: delivery.channelId, dmMessageId: delivery.messageId },
+  });
+  logger.info({ warn: w.id, via: delivery.via }, "Team-report warning delivered");
+  return { delivered: true, via: delivery.via, warnId: w.id, deliveredAt: now.toISOString(), ackDueAt: due.toISOString() };
+}
+
+/** Swap the Acknowledge button on the delivered message for a disabled label (best effort). */
+async function closeButton(w: { id: number; dmChannelId: string | null; dmMessageId: string | null }, label: string, ok: boolean): Promise<void> {
+  const client = botClient();
+  if (!client || !w.dmChannelId || !w.dmMessageId) return;
+  try {
+    const ch = await client.channels.fetch(w.dmChannelId);
+    if (!ch || !ch.isTextBased()) return;
+    const msg = await ch.messages.fetch(w.dmMessageId);
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${WARN_ACK_PREFIX}${w.id}:done`)
+        .setLabel(label)
+        .setStyle(ok ? ButtonStyle.Success : ButtonStyle.Secondary)
+        .setDisabled(true)
+    );
+    await msg.edit({ components: [row] });
+  } catch (err) {
+    logger.debug({ err, warn: w.id }, "Could not update the warning button");
+  }
+}
+
+/** The deadline passed in EMS: close the copy (→ "expired"), or report the acknowledgement EMS has not heard of. */
+export async function expireTeamWarning(uid: string): Promise<{ status: string; acknowledgedAt?: string | null }> {
+  const w = await prisma.warn.findUnique({ where: { externalUid: uid } });
+  if (!w) throw new TeamReportError("not_found", "No warning with this uid.");
+  if (w.status === "acknowledged") return { status: "acknowledged", acknowledgedAt: w.acknowledgedAt?.toISOString() ?? null };
+  if (w.status === "ack-missed") return { status: "expired" };
+  if (!OPEN_STATUSES.includes(w.status)) return { status: w.status };
+  const r = await prisma.warn.updateMany({ where: { id: w.id, status: { in: OPEN_STATUSES } }, data: { status: "ack-missed" } });
+  if (r.count === 0) return expireTeamWarning(uid); // the button won the race: read again
+  await closeButton(w, "Not acknowledged in time", false);
+  return { status: "expired" };
+}
+
+/** Acknowledged on EMS's email page: the copy follows. */
+export async function ackTeamWarning(uid: string, at = new Date()): Promise<{ status: string }> {
+  const w = await prisma.warn.findUnique({ where: { externalUid: uid } });
+  if (!w) throw new TeamReportError("not_found", "No warning with this uid.");
+  const r = await prisma.warn.updateMany({ where: { id: w.id, status: { in: OPEN_STATUSES } }, data: { status: "acknowledged", acknowledgedAt: at } });
+  if (r.count) await closeButton(w, "Acknowledged", true);
+  const now = await prisma.warn.findUnique({ where: { id: w.id }, select: { status: true } });
+  return { status: now?.status ?? w.status };
+}
+
+/** Post an outcome in the reporter's ticket channel; DM the reporter when the channel is gone. */
+export async function notifyReporter(
+  input: { channelId?: string | null; reporterDiscordId: string; content: string },
+  guild: Guild | null = botGuild(env.DISCORD_GUILD_ID)
+): Promise<{ via: "ticket" | "dm" }> {
+  const client = botClient();
+  if (!guild || !client) throw new TeamReportError("bot_offline", "The bot is offline; try again later.");
+  const content = `<@${input.reporterDiscordId}> ${input.content}`.slice(0, 2000);
+  if (input.channelId) {
+    const ch = await guild.channels.fetch(input.channelId).catch(() => null);
+    if (ch && ch.isTextBased()) {
+      try {
+        await ch.send({ content, allowedMentions: { users: [input.reporterDiscordId] } });
+        return { via: "ticket" };
+      } catch (err) {
+        logger.warn({ err, channel: input.channelId }, "Team report: could not post in the ticket");
+      }
+    }
+  }
+  try {
+    const user = await client.users.fetch(input.reporterDiscordId);
+    await user.send({ content: input.content.slice(0, 2000), allowedMentions: { parse: [] } });
+    return { via: "dm" };
+  } catch {
+    throw new TeamReportError("not_deliverable", "Neither the ticket nor the reporter's DMs could be reached.");
+  }
+}

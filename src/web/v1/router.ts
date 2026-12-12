@@ -12,6 +12,7 @@ import { shiftDayKey, tzDayStartUtc } from "../../lib/time.js";
 import { assignedChannelIds, indexChannels, voiceDay, type ChannelLite } from "../../services/assignedVoice.js";
 import { meetingsRouter } from "./meetings.js";
 import { ladderRouter } from "./ladder.js";
+import { teamReportsRouter } from "./teamReports.js";
 import { repsRouter } from "./reps.js";
 import { holidaysRouter } from "./holidays.js";
 import { leavesRouter, warningsRouter } from "./hrSync.js";
@@ -31,6 +32,8 @@ const STARTED_AT = new Date(Date.now() - Math.round(process.uptime() * 1000)).to
 v1Router.use("/meetings", meetingsRouter);
 // Strictness ladder (Phase 4): /dm, /settings/auto-warn, /warns.
 v1Router.use(ladderRouter);
+// Team reports (2026-12-13): warnings EMS issues from a Team Lead / Pod Rep report, with an Acknowledge button.
+v1Router.use(teamReportsRouter);
 // Pod Rep changes asked for by EMS (sub-project C): POST / DELETE /reps.
 v1Router.use("/reps", repsRouter);
 // Holiday sync with EMS (spec 2026-11-03): list, add, remove.

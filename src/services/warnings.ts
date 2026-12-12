@@ -18,6 +18,7 @@ import type { InteractionHandler } from "../core/registry.js";
 import { notifyMember } from "./notify.js";
 import { autoWarnOff, getAutoWarn } from "./autoWarn.js";
 import { ackFollowUp } from "../lib/warnAck.js";
+import { enqueueEvent } from "./emsOutbox.js";
 
 /**
  * Formal warnings and the three-strike rule.
@@ -35,6 +36,8 @@ import { ackFollowUp } from "../lib/warnAck.js";
  */
 
 const ACK_PREFIX = "warn:ack:";
+/** The Acknowledge button's custom id prefix (team-report warnings use the same button and handler). */
+export const WARN_ACK_PREFIX = ACK_PREFIX;
 /** Warns mirrored from EMS (source "ems") are withdrawn in EMS, which then revokes the mirror. */
 export const EMS_MANAGED_MSG = "This warning was issued in EMS. Revoke or excuse it in EMS; the bot's copy updates automatically.";
 
@@ -444,7 +447,19 @@ export const warningAckHandler: InteractionHandler = {
       return;
     }
     const now = new Date();
-    await prisma.warn.update({ where: { id }, data: { status: "acknowledged", acknowledgedAt: now } });
+    // Conditional: a warning withdrawn, or closed by EMS at its deadline (ack-missed), can no longer be acknowledged.
+    const done0 = await prisma.warn.updateMany({
+      where: { id, status: { notIn: ["acknowledged", "revoked", "dismissed", "ack-missed"] } },
+      data: { status: "acknowledged", acknowledgedAt: now },
+    });
+    if (done0.count === 0) {
+      await i.reply({ content: "This warning is closed, so it can no longer be acknowledged.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+    // EMS keeps the record of its warnings (team reports decide on it): tell it now; EMS also asks at the deadline.
+    if (w.source === "ems" && w.externalUid) {
+      await enqueueEvent("warning.acknowledged", { uid: w.externalUid, discordUserId: w.userId, acknowledgedAt: now.toISOString() });
+    }
     const late = w.ackDueAt && now > w.ackDueAt;
     const done = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()

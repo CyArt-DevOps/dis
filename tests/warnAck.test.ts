@@ -14,6 +14,12 @@ describe("ackFollowUp — the thank-you after an intern acknowledges a warning",
     expect(text).not.toMatch(/attendance/);
   });
 
+  it("a team-report warning asks them to get back to their team", () => {
+    expect(ackFollowUp({ id: 7, kind: "team" }, false)).toBe(
+      "Thank you. Warning #7 is acknowledged. Please get back in touch with your team and take part in the work."
+    );
+  });
+
   it("any other warning gets a neutral reminder", () => {
     for (const kind of ["other", "", null, undefined, "something-new"]) {
       const text = ackFollowUp({ id: 9, kind }, false);
