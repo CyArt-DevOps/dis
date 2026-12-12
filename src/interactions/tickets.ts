@@ -16,6 +16,7 @@ import { prisma } from "../core/db.js";
 import { grantVoiceAccess, ticketTypeToOffice } from "../services/meeting.js";
 import { findProject } from "../config/loader.js";
 import { roleNames } from "../lib/names.js";
+import { startTicketAuto } from "./ticketAuto.js";
 
 function cid(i: Interaction): string | undefined {
   if (
@@ -137,7 +138,7 @@ export const modalHandler: InteractionHandler = {
     }
 
     try {
-      const { channelId } = await createTicket(
+      const { channelId, ticketId } = await createTicket(
         i.guild,
         opener,
         type,
@@ -146,6 +147,8 @@ export const modalHandler: InteractionHandler = {
         staffOverride
       );
       await i.editReply(`Ticket created: <#${channelId}>`);
+      // TICKET_AUTO: the bot answers completion / refund / account / handover tickets (never throws).
+      void startTicketAuto(i.guild, ticketId, { subject, details });
     } catch (err) {
       await i.editReply(
         `Failed: ${errorText(err)}`

@@ -53,6 +53,7 @@ import { connectDb, disconnectDb } from "./core/db.js";
 import { runShutdown } from "./core/shutdown.js";
 import { startDashboard, stopDashboard } from "./web/server.js";
 import { leaveOfferHandler, onLeaveChannelMessage, reviewPendingLeaves } from "./interactions/leaveAuto.js";
+import { onTicketChannelMessage } from "./interactions/ticketAuto.js";
 import { startLeaveCloseSweep } from "./services/leaveChannelClose.js";
 
 /**
@@ -150,6 +151,7 @@ async function main() {
         .catch((err) => logger.warn({ err }, "Automatic review of pending leave failed"));
     }
     client.on(Events.MessageCreate, (m) => void onLeaveChannelMessage(m).catch((err) => logger.warn({ err }, "Leave upload handling failed")));
+    client.on(Events.MessageCreate, (m) => void onTicketChannelMessage(m).catch((err) => logger.warn({ err }, "Ticket reply handling failed")));
     startMonthlySummary(client);
     startOutbox();
     // /v1/members reads leadership from guild.members.cache, which is only
