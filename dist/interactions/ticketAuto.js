@@ -9,7 +9,7 @@ import { assignRoles } from "../services/onboarding.js";
 import { leaveApprovalsChannel } from "../services/leave.js";
 import { memberEmail } from "../services/memberEmail.js";
 import { dmPaused } from "../services/notify.js";
-import { LETTERHEAD_PAGE_DEFAULT, MSG, classifyTicket, decideAlt, missingAltDetails, namesADay, parseAltDetails, yesNo, } from "../ai/ticketRules.js";
+import { LETTERHEAD_PAGE_DEFAULT, MSG, classifyTicket, hasDetails, decideAlt, missingAltDetails, namesADay, parseAltDetails, yesNo, } from "../ai/ticketRules.js";
 import { TicketRag } from "../ai/ticketRag.js";
 /**
  * Automatic answers for four kinds of support tickets (user's rules, 2026-12-13; rules in src/ai/ticketRules.ts):
@@ -234,9 +234,44 @@ async function load(guild, id) {
         return null;
     return { guild, ticket: { id: t.id, openerId: t.openerId, channelId: t.channelId, subject: t.subject }, ch: await channelOf(guild, t.channelId), replay: await isReplay(id) };
 }
+/** Act on a classified ticket: the first answer of the four flows. */
+async function answer(c, cls, details) {
+    const s = { kind: cls.kind, step: "none", note: cls.why };
+    switch (cls.kind) {
+        case null:
+            return s;
+        case "refund":
+            await passOn(c, MSG.refund, ["Manager", "HR"], "Deposit refund question");
+            return { ...s, step: "done" };
+        case "completion": {
+            const tenure = await prisma.tenureCompletion.findUnique({ where: { userId: c.ticket.openerId } }).catch(() => null);
+            if (tenure?.handoverDone) {
+                const roles = cls.alsoRefund ? ["Manager", "HR"] : ["Manager"];
+                await passOn(c, MSG.completionHanded(Boolean(cls.alsoRefund)), roles, `Completion letter request; handover done per the Tenure Completed form${tenure.handoverDate ? ` (${tenure.handoverDate})` : ""}${cls.alsoRefund ? "; also asks about the deposit refund" : ""}`);
+                return { ...s, step: "done", alsoRefund: cls.alsoRefund };
+            }
+            if (cls.alsoRefund)
+                await passOn(c, MSG.completionAsk(letterheadPage(), true), ["Manager", "HR"], "Deposit refund question (in a completion letter ticket)");
+            else
+                await say(c, MSG.completionAsk(letterheadPage(), false));
+            return { ...s, step: "asked", alsoRefund: cls.alsoRefund };
+        }
+        case "alt_account":
+            await say(c, MSG.altAsk);
+            return { ...s, step: "asked", text: details.slice(0, 1500) };
+        case "handover":
+            await say(c, MSG.handoverAsk);
+            return { ...s, step: "asked" };
+    }
+}
+/** Handover and account tickets start with their own questions, so they need no "tell me more" first. */
+const ASKS_ITSELF = ["handover", "alt_account"];
 /**
  * First answer, right after the ticket is created. Returns the state written, or null when nothing was done
  * (switched off, already handled, ticket not open). Never throws.
+ * A ticket without real details (empty, "help", ".") is asked for them first (user 2026-12-13), unless it is
+ * a handover or account ticket (those flows ask their own questions) or a sensitive matter / request to quit
+ * (always left to a person). The reply is classified with the subject and answered like a new ticket.
  */
 export async function startTicketAuto(guild, id, input) {
     if (!ticketAutoLive())
@@ -250,39 +285,16 @@ export async function startTicketAuto(guild, id, input) {
         const classifier = ticketClassifier();
         if (!classifier)
             return null;
-        const cls = classifyTicket({ subject: input.subject, messages: [input.details] }, (text) => classifier.classify(text));
-        let s = { kind: cls.kind, step: "none", note: cls.why };
-        switch (cls.kind) {
-            case null:
-                break;
-            case "refund":
-                await passOn(c, MSG.refund, ["Manager", "HR"], "Deposit refund question");
-                s = { ...s, step: "done" };
-                break;
-            case "completion": {
-                const tenure = await prisma.tenureCompletion.findUnique({ where: { userId: c.ticket.openerId } }).catch(() => null);
-                if (tenure?.handoverDone) {
-                    const roles = cls.alsoRefund ? ["Manager", "HR"] : ["Manager"];
-                    await passOn(c, MSG.completionHanded(Boolean(cls.alsoRefund)), roles, `Completion letter request; handover done per the Tenure Completed form${tenure.handoverDate ? ` (${tenure.handoverDate})` : ""}${cls.alsoRefund ? "; also asks about the deposit refund" : ""}`);
-                    s = { ...s, step: "done", alsoRefund: cls.alsoRefund };
-                }
-                else {
-                    if (cls.alsoRefund)
-                        await passOn(c, MSG.completionAsk(letterheadPage(), true), ["Manager", "HR"], "Deposit refund question (in a completion letter ticket)");
-                    else
-                        await say(c, MSG.completionAsk(letterheadPage(), false));
-                    s = { ...s, step: "asked", alsoRefund: cls.alsoRefund };
-                }
-                break;
-            }
-            case "alt_account":
-                await say(c, MSG.altAsk);
-                s = { ...s, step: "asked", text: input.details.slice(0, 1500) };
-                break;
-            case "handover":
-                await say(c, MSG.handoverAsk);
-                s = { ...s, step: "asked" };
-                break;
+        const intentOf = (text) => classifier.classify(text);
+        const cls = classifyTicket({ subject: input.subject, messages: [input.details] }, intentOf);
+        let s;
+        const heldBack = cls.why === "sensitive topic" || cls.why === "discontinuation";
+        if (!hasDetails(input.details) && !heldBack && !ASKS_ITSELF.includes(cls.kind)) {
+            await say(c, MSG.askDetails);
+            s = { kind: null, step: "asked_details", note: `no details (${cls.why})` };
+        }
+        else {
+            s = await answer(c, cls, input.details);
         }
         await writeState(id, s);
         logger.info({ ticket: id, kind: s.kind, step: s.step, why: cls.why }, "Ticket answered automatically");
@@ -293,19 +305,33 @@ export async function startTicketAuto(guild, id, input) {
         return null;
     }
 }
+/** The details the bot asked for: classify them with the subject and answer like a new ticket (once). */
+async function onDetails(c, text) {
+    const classifier = ticketClassifier();
+    if (!classifier)
+        return { kind: null, step: "none", note: "classifier unavailable" };
+    const cls = classifyTicket({ subject: c.ticket.subject, messages: [text] }, (t) => classifier.classify(t));
+    const s = await answer(c, cls, text);
+    logger.info({ ticket: c.ticket.id, kind: s.kind, step: s.step, why: cls.why }, "Ticket answered after the details");
+    return s;
+}
 /** The opener's reply to the bot's question. Returns the new state (null = nothing to do). Never throws. */
 export async function handleTicketReply(guild, id, text) {
     if (!ticketAutoLive() || !text.trim())
         return null;
     try {
         const state = await readTicketState(id);
-        if (!state?.kind || !["asked", "asked_again", "answered"].includes(state.step))
+        if (!state || !["asked_details", "asked", "asked_again", "answered"].includes(state.step))
+            return null;
+        if (state.step !== "asked_details" && !state.kind)
             return null;
         const c = await load(guild, id);
         if (!c)
             return null;
         let next = state;
-        if (state.kind === "alt_account")
+        if (state.step === "asked_details")
+            next = await onDetails(c, text);
+        else if (state.kind === "alt_account")
             next = await handleAlt(c, state, text);
         else if (state.kind === "handover" && state.step !== "answered") {
             if (namesADay(text) || state.step === "asked_again") {
@@ -349,7 +375,9 @@ export async function onTicketChannelMessage(message) {
     if (!t)
         return;
     const state = await readTicketState(t.id);
-    if (!state?.kind || ["done", "hr", "stopped", "none"].includes(state.step))
+    if (!state || ["done", "hr", "stopped", "none"].includes(state.step))
+        return;
+    if (!state.kind && state.step !== "asked_details")
         return;
     if (t.status !== "open") {
         await writeState(t.id, { ...state, step: "stopped", note: "claimed by staff" });
