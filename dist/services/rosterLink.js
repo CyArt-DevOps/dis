@@ -1,6 +1,7 @@
 import { discordTimestamp } from "../lib/time.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, escapeMarkdown, } from "discord.js";
 import { emsPost } from "./emsClient.js";
+import { LINK_IDS } from "./emsLink.js";
 export const ROSTER_IDS = {
     verify: "emsroster:verify", // button → self-check modal
     verifyModal: "emsroster:verifymodal", // modal: email + last 4 phone digits
@@ -56,6 +57,9 @@ export function rosterMessage(r, opts = {}) {
             return "You're on the intern roster, but we need to confirm it's you. Click **Verify my details** and enter the email and phone number you gave in the intern form.";
         case "mismatch":
             return "That doesn't match the form. One more try: click **Verify my details** again.";
+        case "code_sent":
+            // claim matched an EMS intern login (user 2026-12-14): the existing /link code step finishes it
+            return `A 6-digit code was emailed to **${r.maskedEmail ? escapeMarkdown(r.maskedEmail) : "your email"}**. Click **Enter code** below (it expires in 15 minutes).`;
         case "sent_for_review":
             return "Sent to HR for review. You'll get a DM when they decide.";
         case "in_review":
@@ -94,6 +98,9 @@ export function rosterMessage(r, opts = {}) {
 export function rosterComponents(r) {
     if (r.status === "verify" || r.status === "mismatch") {
         return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(ROSTER_IDS.verify).setLabel("Verify my details").setStyle(ButtonStyle.Primary))];
+    }
+    if (r.status === "code_sent") {
+        return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(LINK_IDS.enterCode).setLabel("Enter code").setStyle(ButtonStyle.Primary))];
     }
     if (r.status === "not_listed") {
         return [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(ROSTER_IDS.claim).setLabel("I filled the form").setStyle(ButtonStyle.Secondary))];

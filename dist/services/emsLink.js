@@ -40,7 +40,14 @@ export function startMessage(r) {
 export function confirmMessage(r) {
     switch (r.status) {
         case "linked":
-            return `Linked! Welcome, **${r.name ?? "intern"}** — your Discord account is now connected to the CyArt portal.`;
+            return r.password
+                ? [
+                    `Linked! Welcome, **${r.name ?? "intern"}** — your Discord account is now connected to the CyArt portal.`,
+                    "**Your CyArt portal login**",
+                    `Portal: ${r.portalUrl ?? "https://ems.cyart.io"} · Email: \`${r.email ?? ""}\` · Temporary password: \`${r.password}\``,
+                    `Sign in with it once and set your own password. It expires in ${r.expiresHours ?? 48} hours. Don't share it.`,
+                ].join("\n")
+                : `Linked! Welcome, **${r.name ?? "intern"}** — your Discord account is now connected to the CyArt portal.`;
         case "expired":
             return "That code has expired. Run `/link` again to get a new one.";
         case "too_many_attempts":
