@@ -1,7 +1,7 @@
 import express from "express";
 import { z } from "zod";
 import { logger } from "../../core/logger.js";
-import { ackTeamWarning, deliverTeamWarning, expireTeamWarning, notifyReporter, TeamReportError } from "../../services/teamReports.js";
+import { ackTeamWarning, deliverTeamWarning, expireTeamWarning, notifyReporter, remindTeamWarning, TeamReportError } from "../../services/teamReports.js";
 
 /**
  * Team-report warnings for EMS (api services/teamReports.js), behind the v1 Bearer guard. EMS decides; the bot acts:
@@ -9,6 +9,7 @@ import { ackTeamWarning, deliverTeamWarning, expireTeamWarning, notifyReporter, 
  *                                    200 { delivered, via, warnId, deliveredAt, ackDueAt, reason? }
  *   POST /team-warns/:uid/expire     deadline passed: 200 { status: "expired" | "acknowledged" | <other>, acknowledgedAt? }
  *   POST /team-warns/:uid/ack        acknowledged on EMS's email page: 200 { status }
+ *   POST /team-warns/:uid/remind     the 12-hour reminder (DM or private thread, with the button): 200 { via }; 422 not_deliverable
  *   POST /team-reports/notify        an outcome for the reporter: 200 { via: "ticket" | "dm" }; 422 not_deliverable
  * 503 bot_offline (retry later), 404 not_found, 400 invalid.
  */
@@ -63,6 +64,15 @@ teamReportsRouter.post("/team-warns/:uid/ack", json, async (req, res) => {
   const p = ackSchema.safeParse(req.body ?? {});
   if (!p.success) return invalid(res, p.error);
   await run(res, () => ackTeamWarning(uid.data, p.data.at ? new Date(p.data.at) : new Date()));
+});
+
+const remindSchema = z.object({ content: z.string().trim().min(1).max(1900) });
+teamReportsRouter.post("/team-warns/:uid/remind", json, async (req, res) => {
+  const uid = uidSchema.safeParse(req.params.uid);
+  if (!uid.success) return fail(res, 400, "invalid", "uid must be a UUID.");
+  const p = remindSchema.safeParse(req.body ?? {});
+  if (!p.success) return invalid(res, p.error);
+  await run(res, () => remindTeamWarning(uid.data, p.data.content));
 });
 
 teamReportsRouter.post("/team-reports/notify", json, async (req, res) => {

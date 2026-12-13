@@ -65,12 +65,12 @@ describe("mentionedMemberIds / replyFor", () => {
   it("reads <@id> and <@!id> once each, in order, without the reporter", () => {
     expect(T.mentionedMemberIds(`<@${MEMBER}> and <@!${LEAD}> and <@${MEMBER}> and <@&123456789012345678>`, [LEAD])).toEqual([MEMBER]);
   });
-  it("one member: EMS's message as is; several: one line each by name", () => {
-    expect(T.replyFor([{ memberId: MEMBER, result: "warned", message: "Thank you." }])).toBe("Thank you.");
+  it("one member: EMS's message; several: one line each by name; then the missed-anyone hint", () => {
+    expect(T.replyFor([{ memberId: MEMBER, result: "warned", message: "Thank you." }])).toBe(`Thank you.\n\n${T.MISSED_HINT}`);
     expect(T.replyFor([
       { memberId: MEMBER, result: "warned", message: "Sent.", name: "Asha" },
       { memberId: LEAD, result: "not_allowed", message: "HR will look." },
-    ])).toBe(`• Asha: Sent.\n• <@${LEAD}>: HR will look.`);
+    ])).toBe(`• Asha: Sent.\n• <@${LEAD}>: HR will look.\n\n${T.MISSED_HINT}`);
     expect(T.replyFor([])).toBe(T.ASK_FOR_MENTIONS);
   });
 });
@@ -78,27 +78,46 @@ describe("mentionedMemberIds / replyFor", () => {
 describe("reportInactiveMember (ticket entry point)", () => {
   it("switched off → not handled, nothing sent to EMS", async () => {
     process.env.TEAM_REPORTS_AUTO = "false";
-    const out = await T.reportInactiveMember({ reporterId: LEAD, memberIds: [MEMBER], reason: "Not working for a week" });
+    const out = await T.reportInactiveMember({ reporterId: LEAD, text: "Asha Rao is not working" });
     expect(out.handled).toBe(false);
     expect(emsPost).not.toHaveBeenCalled();
   });
-  it("one EMS report per member; a refusal sends the ticket to HR", async () => {
-    emsPost.mockResolvedValueOnce({ result: "warned", message: "Sent.", name: "Asha" }).mockResolvedValueOnce({ result: "not_allowed", message: "HR." });
-    const out = await T.reportInactiveMember({ reporterId: LEAD, memberIds: [MEMBER, LEAD, "300000000000000003"], reason: "Not working", ticketChannelId: "400000000000000004" });
-    expect(emsPost).toHaveBeenCalledTimes(2); // the reporter is never reported
-    expect(emsPost.mock.calls[0]![1]).toEqual({ reporterDiscordId: LEAD, memberDiscordId: MEMBER, reason: "Not working", ticketRef: "400000000000000004" });
-    expect(out).toMatchObject({ handled: true, toHr: true });
-    expect(out.results.map((r) => r.result)).toEqual(["warned", "not_allowed"]);
+  it("sends the ticket's words and its mentions (not the reporter) to EMS in one call", async () => {
+    emsPost.mockResolvedValueOnce({ results: [
+      { memberDiscordId: MEMBER, result: "warned", message: "Sent.", name: "Asha" },
+      { memberDiscordId: "300000000000000003", result: "terminated", message: "Ravi was removed.", name: "Ravi" },
+    ], found: 2 });
+    const out = await T.reportInactiveMember({ reporterId: LEAD, text: `<@${LEAD}> <@${MEMBER}> and Ravi Kumar are not working`, subject: "Inactive members", ticketChannelId: "400000000000000004" });
+    expect(emsPost).toHaveBeenCalledTimes(1);
+    expect(emsPost.mock.calls[0]![0]).toBe("/team-reports/from-text");
+    expect(emsPost.mock.calls[0]![1]).toEqual({ reporterDiscordId: LEAD, text: `<@${LEAD}> <@${MEMBER}> and Ravi Kumar are not working`, mentionedIds: [MEMBER], ticketRef: "400000000000000004", subject: "Inactive members" });
+    expect(out).toMatchObject({ handled: true, toHr: false });
+    expect(out.reply).toBe(`• Asha: Sent.\n• Ravi was removed.\n\n${T.MISSED_HINT}`);
   });
-  it("EMS down → result error, to HR, never throws", async () => {
+  it("a member EMS could not act on → toHr", async () => {
+    emsPost.mockResolvedValueOnce({ results: [{ memberDiscordId: MEMBER, result: "not_allowed", message: "HR." }] });
+    expect((await T.reportInactiveMember({ reporterId: LEAD, text: "x" })).toHr).toBe(true);
+  });
+  it("nobody found → asks for full names or @mentions (not HR)", async () => {
+    emsPost.mockResolvedValueOnce({ results: [], found: 0, result: "none_found", message: "x" });
+    expect(await T.reportInactiveMember({ reporterId: LEAD, text: "some members are not working" })).toMatchObject({ handled: true, toHr: false, reply: T.ASK_FOR_MENTIONS });
+  });
+  it("EMS down → to HR, never throws", async () => {
     emsPost.mockRejectedValueOnce(new Error("EMS 503"));
-    const out = await T.reportInactiveMember({ reporterId: LEAD, memberIds: [MEMBER], reason: "Not working" });
-    expect(out.results[0]).toMatchObject({ result: "error" });
-    expect(out.toHr).toBe(true);
+    expect(await T.reportInactiveMember({ reporterId: LEAD, text: "Asha" })).toMatchObject({ handled: true, toHr: true });
   });
-  it("no mentions → asks the reporter to mention the members", async () => {
-    const out = await T.reportInactiveMember({ reporterId: LEAD, memberIds: [], reason: "Jayraj and Keerthana are not working" });
-    expect(out).toMatchObject({ handled: true, toHr: false, reply: T.ASK_FOR_MENTIONS });
+});
+
+describe("remindTeamWarning", () => {
+  it("open warning → DM or thread with the button; closed → nothing", async () => {
+    await T.deliverTeamWarning(input, NOW);
+    notifyMember.mockClear();
+    delivery = { via: "thread", channelId: "t1", messageId: "m3" };
+    expect(await T.remindTeamWarning(UID, "Reminder")).toEqual({ via: "thread" });
+    const payload = (notifyMember.mock.calls[0] as unknown[])[2] as { components: { components: { data: { custom_id: string } }[] }[] };
+    expect(payload.components[0]!.components[0]!.data.custom_id).toBe("warn:ack:1");
+    rows[0]!.status = "acknowledged";
+    expect(await T.remindTeamWarning(UID, "Reminder")).toEqual({ via: "none" });
   });
 });
 
