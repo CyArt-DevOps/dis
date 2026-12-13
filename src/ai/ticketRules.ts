@@ -85,6 +85,12 @@ export function classifyTicket(t: TicketText, intentOf: IntentOf): Classified {
   return fromIntent(full ?? intentOf(t.subject));
 }
 
+/** Pure. Whether the form details say something (at least three real words, not "na", "help", "."). */
+export function hasDetails(details: string): boolean {
+  const words = details.toLowerCase().match(/[a-z]{2,}/g) ?? [];
+  return words.filter((w) => !["na", "nil", "none", "help", "please", "pls", "plz", "urgent", "sir", "mam", "maam", "hi", "hello"].includes(w)).length >= 3;
+}
+
 // ---------------------------------------------------------------------------
 // Parsing the intern's answers
 
@@ -316,6 +322,7 @@ export const MSG = {
     ].join("\n"),
   altHr: "Thank you for the details. I couldn't confirm them against our records myself, so I've passed your ticket to HR. They will check and update you here.",
   stillStuck: "Thank you for letting me know. I've passed this to HR with your details, and they will help you here.",
+  askDetails: "Thank you for reaching out! Could you tell me a little more about what you need? A few lines about your question help me (or the right person) answer you quickly.",
   handoverAsk: "Thank you for reaching out about your project handover meeting! Which day would you prefer for the meeting? Please reply with the day (and a time, if you have one in mind).",
   handoverAskAgain: "Thank you! Could you tell me the day you'd prefer, for example **Monday** or **16 Dec**?",
   handoverDone: "Thank you! I'll share this with the Manager; according to their schedule they will send you a confirmation.",

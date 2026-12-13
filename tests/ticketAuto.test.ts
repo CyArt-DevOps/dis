@@ -82,15 +82,47 @@ describe("switch", () => {
     expect(send).not.toHaveBeenCalled();
   });
   it("tickets of other kinds get no answer, only a marker so they are not tried again", async () => {
-    expect(await startTicketAuto(guild, 7, { subject: "GitHub repo link", details: "no access" })).toMatchObject({ kind: null, step: "none" });
+    expect(await startTicketAuto(guild, 7, { subject: "GitHub repo link", details: "I have not received the repository invite yet" })).toMatchObject({ kind: null, step: "none" });
     expect(send).not.toHaveBeenCalled();
-    expect(await startTicketAuto(guild, 7, { subject: "GitHub repo link", details: "" })).toBeNull();
+    expect(await startTicketAuto(guild, 7, { subject: "GitHub repo link", details: "I have not received the repository invite yet" })).toBeNull();
+  });
+});
+
+describe("no details", () => {
+  it("asks for details first, then answers the reply like a new ticket", async () => {
+    await startTicketAuto(guild, 7, { subject: "Internship", details: "" });
+    expect(lastSaid()).toContain("Could you tell me a little more");
+    expect(state()).toMatchObject({ kind: null, step: "asked_details" });
+    await handleTicketReply(guild, 7, "My security deposit has not been refunded after the internship ended");
+    expect(lastSaid()).toContain("passed this to the Manager and HR");
+    expect(state()).toMatchObject({ kind: "refund", step: "done" });
+  });
+  it("'help' or '.' count as no details; a clear subject does not skip the question", async () => {
+    await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "help" });
+    expect(lastSaid()).toContain("Could you tell me a little more");
+    expect(approvalsSend).not.toHaveBeenCalled();
+  });
+  it("handover and account tickets ask their own questions instead", async () => {
+    await startTicketAuto(guild, 7, { subject: "Project handover meeting", details: "" });
+    expect(lastSaid()).toContain("Which day would you prefer");
+  });
+  it("a reply that is still unclear stays with staff, with no second question", async () => {
+    await startTicketAuto(guild, 7, { subject: "Query", details: "." });
+    const n = send.mock.calls.length;
+    await handleTicketReply(guild, 7, "I have a question about the team structure and roles");
+    expect(send.mock.calls.length).toBe(n);
+    expect(state().step).toBe("none");
+  });
+  it("the opener's reply through the channel works too (kind is not known yet)", async () => {
+    await startTicketAuto(guild, 7, { subject: "Internship", details: "" });
+    await onTicketChannelMessage({ guild, channelId: "c1", channel: { name: "ticket-7" }, author: { id: "u1", bot: false }, content: "When will I get my internship completion certificate?", member: null } as never);
+    expect(lastSaid()).toContain("handed over your project");
   });
 });
 
 describe("refund", () => {
   it("passes to the Manager and HR: roles pinged in the ticket, one line in #leave-approvals", async () => {
-    await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "not received" });
+    await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "my deposit has not come back after the internship" });
     expect(lastSaid()).toContain("passed this to the Manager and HR");
     expect(lastSaid()).toContain("<@&r-mgr> <@&r-hr>");
     expect(send.mock.calls[0]![0]).toMatchObject({ allowedMentions: { roles: ["r-mgr", "r-hr"] } });
@@ -106,7 +138,7 @@ describe("letting the pinged roles in", () => {
     const can = new Set(["r-mgr"]);
     Object.assign(channel, { permissionOverwrites: { edit }, permissionsFor: (id: string) => ({ has: () => can.has(id) }) });
     try {
-      await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "" });
+      await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "my deposit has not come back after the internship" });
       expect(edit).toHaveBeenCalledTimes(1);
       expect(edit).toHaveBeenCalledWith("r-hr", { ViewChannel: true, SendMessages: true, ReadMessageHistory: true }, expect.anything());
     } finally {
@@ -130,14 +162,14 @@ describe("completion", () => {
   });
   it("'not yet' → the letterhead route, nobody pinged; the page name can be configured", async () => {
     process.env.EMS_LETTERHEAD_PAGE = "EMS → My Letters";
-    await startTicketAuto(guild, 7, { subject: "LOR", details: "please" });
+    await startTicketAuto(guild, 7, { subject: "LOR", details: "I need a recommendation letter for my college" });
     await handleTicketReply(guild, 7, "not yet, still working");
     expect(lastSaid()).toContain("EMS → My Letters");
     expect(lastSaid()).not.toContain("<@&");
   });
   it("handover done on the Tenure Completed form → straight to the Manager (and HR for a refund too)", async () => {
     tenureFind.mockResolvedValue({ handoverDone: true, handoverDate: "2026-12-01" });
-    await startTicketAuto(guild, 7, { subject: "Completion Certificate and Security Deposit Refund", details: "" });
+    await startTicketAuto(guild, 7, { subject: "Completion Certificate and Security Deposit Refund", details: "please share both, my internship is over" });
     expect(lastSaid()).toContain("handover is done");
     expect(lastSaid()).toContain("<@&r-mgr> <@&r-hr>");
     expect(state()).toMatchObject({ step: "done", alsoRefund: true });

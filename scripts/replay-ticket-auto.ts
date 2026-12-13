@@ -32,6 +32,7 @@ const DEMOS: Demo[] = [
   { title: "Rule 3 · alt account, pod missing → updated", type: "technical", subject: "Unable to access ems portal", details: "/link says this is a second account.", replies: ["Name: Ravi Kumar\nProject: Op Sour", "Module 2, Pod 1\nEmail: ravi.intern@cyart.io"], dropPodRole: true },
   { title: "Rule 3 · alt account, already correct", type: "project", subject: "/link", details: "EMS says alt account.", replies: ["1. Ravi Kumar\n2. Op Sour\n3. M2 P1\n4. ravi.intern@cyart.io"] },
   { title: "Rule 3 · alt account, project differs", type: "technical", subject: "Ems glitch", details: "I can't log in to EMS.", replies: ["Name: Ravi Kumar\nProject: DarkTrace\nModule 1 Pod 2\nEmail: ravi.intern@cyart.io"] },
+  { title: "No details → asked first, then answered", type: "general", subject: "Internship", details: ".", replies: ["When will I get my internship completion certificate? My project is still going on."], noRecords: true },
   { title: "Rule 4 · handover meeting", type: "meeting", subject: "Project handover meeting", details: "My project is finished, I want to schedule the handover meeting.", replies: ["Any time is fine", "Thursday afternoon, 3 pm"] },
 ];
 

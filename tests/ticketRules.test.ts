@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { TicketRag } from "../src/ai/ticketRag.js";
 import {
-  classifyTicket, decideAlt, findProjectIn, missingAltDetails, namesADay, parseAltDetails, yesNo, MSG,
+  classifyTicket, decideAlt, hasDetails, findProjectIn, missingAltDetails, namesADay, parseAltDetails, yesNo, MSG,
   type AltRecords, type ProjectRef,
 } from "../src/ai/ticketRules.js";
 
@@ -125,6 +125,10 @@ describe("answers", () => {
   it("namesADay accepts weekdays, dates and 'tomorrow'", () => {
     for (const s of ["Monday", "next tuesday at 4pm", "16 Dec", "Dec 16", "16/12", "tomorrow"]) expect(namesADay(s)).toBe(true);
     expect(namesADay("any time works")).toBe(false);
+  });
+  it("hasDetails: at least three real words", () => {
+    for (const x of ["", ".", "help", "please help sir", "na"]) expect(hasDetails(x)).toBe(false);
+    expect(hasDetails("I need my completion certificate")).toBe(true);
   });
   it("yesNo", () => {
     expect(yesNo("Yes, handed over last week")).toBe(true);
