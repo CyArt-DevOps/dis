@@ -68,12 +68,12 @@ export async function reportInactiveMember(input) {
     if (!teamReportsOn() || !integrationEnabled())
         return { handled: false, toHr: true, results: [], reply: "" };
     const text = String(input.text ?? "").slice(0, 4000);
-    const mentionedIds = [...new Set([...mentionedMemberIds(text, [input.reporterId]), ...(input.memberIds ?? [])])]
+    const mentionedIds = [...new Set([...(input.confirmed ? [] : mentionedMemberIds(text, [input.reporterId])), ...(input.memberIds ?? [])])]
         .filter((id) => /^\d{15,25}$/.test(id) && id !== input.reporterId)
         .slice(0, 10);
     let r;
     try {
-        r = await emsPost("/team-reports/from-text", { reporterDiscordId: input.reporterId, text, mentionedIds, ticketRef: input.ticketChannelId ?? null, subject: input.subject ?? null }, 60_000);
+        r = await emsPost("/team-reports/from-text", { reporterDiscordId: input.reporterId, text, mentionedIds, ticketRef: input.ticketChannelId ?? null, subject: input.subject ?? null, ...(input.confirmed ? { confirmed: true } : {}) }, 60_000);
     }
     catch (err) {
         logger.warn({ err }, "Team report: EMS call failed");
@@ -89,6 +89,50 @@ export async function reportInactiveMember(input) {
         return { handled: true, toHr: result !== "none_found", results: [], reply: result === "none_found" ? ASK_FOR_MENTIONS : r.message ?? ASK_FOR_MENTIONS };
     }
     return { handled: true, toHr: results.some((x) => TO_HR.has(x.result)), results, reply: replyFor(results) };
+}
+export const ASK_IDENTIFY = [
+    "Thank you for letting us know. Before any warning is sent, I need to be sure who you mean.",
+    "Please write, for each member: their **full name**, their **Discord profile ID** (or mention them with @) and their **email**.",
+].join("\n");
+/** Members a warning can go to: in the reporter's team, current, with Discord linked. */
+export const confirmable = (r) => r.members.filter((m) => m.allowed && m.memberDiscordId);
+/** Pure. The confirmation question: who will be warned, and who cannot be (with why). */
+export function confirmText(r) {
+    const ok = confirmable(r);
+    const lines = ["Thank you. Please confirm the member(s) before I send the formal warning:"];
+    for (const m of ok) {
+        lines.push(`• **${m.name}** · <@${m.memberDiscordId}> (ID ${m.memberDiscordId})${m.email ? ` · ${m.email}` : ""}`
+            + (m.priorAcknowledged ? "\n  ⚠️ Already acknowledged a formal warning earlier: confirming **ends their internship**." : ""));
+    }
+    const notTeam = r.members.filter((m) => !m.allowed);
+    const noDiscord = r.members.filter((m) => m.allowed && !m.memberDiscordId);
+    if (notTeam.length)
+        lines.push("", `Not in a team you lead, so I cannot warn them: ${notTeam.map((m) => m.name).join(", ")}.`);
+    if (noDiscord.length)
+        lines.push("", `No Discord account linked in EMS, so HR will handle: ${noDiscord.map((m) => m.name).join(", ")}.`);
+    if (r.unknownIds.length)
+        lines.push("", `I could not find these Discord IDs in EMS: ${r.unknownIds.join(", ")}.`);
+    lines.push("", "Reply **yes** if this is right. If anyone is wrong or missing, write the full list again: each member's full name, Discord profile ID and email.");
+    return lines.join("\n");
+}
+/** Who the ticket means, for the reporter to confirm (EMS writes nothing). null = switched off or EMS did not answer. */
+export async function resolveInactiveMembers(input) {
+    if (!teamReportsOn() || !integrationEnabled())
+        return null;
+    const text = String(input.text ?? "").slice(0, 4000);
+    const mentionedIds = mentionedMemberIds(text, [input.reporterId]).slice(0, 10);
+    try {
+        const r = await emsPost("/team-reports/resolve", { reporterDiscordId: input.reporterId, text, mentionedIds }, 30_000);
+        if (r.result === "off" || r.result === "unknown_reporter")
+            return null;
+        if (r.result === "not_lead")
+            return { members: [], unknownIds: [], notLead: true };
+        return { members: r.members ?? [], unknownIds: r.unknownIds ?? [] };
+    }
+    catch (err) {
+        logger.warn({ err }, "Team report: EMS resolve failed");
+        return null;
+    }
 }
 const OPEN_STATUSES = ["sent", "dm-failed"];
 function warningMessage(warnId, title, body, due) {

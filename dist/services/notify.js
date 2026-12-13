@@ -39,6 +39,15 @@ export async function notifyMember(guild, userId, payload) {
                 pauseDms();
         }
     }
+    return postInPrivateThread(guild, userId, payload);
+}
+/**
+ * The private-thread step only, with no DM attempt: the warning delivery ladder (EMS) uses it when a delivered DM got no
+ * acknowledgement within its window (WARNING_LADDER_STEP_HOURS) and the warning must reach the member another way.
+ */
+export async function postInPrivateThread(guild, userId, payload) {
+    if (!botClient())
+        return { via: "none", channelId: null, messageId: null };
     const thread = await privateThreadFor(guild, userId, payload.threadName);
     if (!thread)
         return { via: "none", channelId: null, messageId: null };

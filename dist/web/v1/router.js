@@ -13,6 +13,7 @@ import { assignedChannelIds, indexChannels, voiceDay } from "../../services/assi
 import { meetingsRouter } from "./meetings.js";
 import { ladderRouter } from "./ladder.js";
 import { teamReportsRouter } from "./teamReports.js";
+import { warningDeliveryRouter } from "./warningDelivery.js";
 import { repsRouter } from "./reps.js";
 import { holidaysRouter } from "./holidays.js";
 import { leavesRouter, warningsRouter } from "./hrSync.js";
@@ -31,6 +32,8 @@ v1Router.use("/meetings", meetingsRouter);
 v1Router.use(ladderRouter);
 // Team reports (2026-12-13): warnings EMS issues from a Team Lead / Pod Rep report, with an Acknowledge button.
 v1Router.use(teamReportsRouter);
+// Warning delivery ladder step 2 (EMS WARNING_LADDER): /notices/thread, /team-warns/:uid/thread.
+v1Router.use(warningDeliveryRouter);
 // Pod Rep changes asked for by EMS (sub-project C): POST / DELETE /reps.
 v1Router.use("/reps", repsRouter);
 // Holiday sync with EMS (spec 2026-11-03): list, add, remove.

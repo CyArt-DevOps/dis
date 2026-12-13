@@ -8,6 +8,7 @@ import { botClient, botGuild } from "../../core/botClient.js";
 import { dmPaused, pauseDms } from "../../services/notify.js";
 import { getAutoWarn, setAutoWarn } from "../../services/autoWarn.js";
 import { removeMemberForEms, revokeAllWarnings, WarningError } from "../../services/warnings.js";
+import { noticeAckRow } from "../../lib/noticeAck.js";
 /**
  * Strictness ladder endpoints for EMS (Phase 4 §8), mounted on /api/v1 behind the
  * Bearer guard. EMS decides everything; the bot only:
@@ -24,7 +25,8 @@ export const ladderRouter = express.Router();
 const json = express.json({ limit: "64kb" });
 const discordId = z.string().regex(/^\d{15,25}$/, "must be a Discord id");
 const uidSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "must be a UUID");
-const dmSchema = z.object({ discordUserId: discordId, content: z.string().trim().min(1).max(2000) });
+// ackUid (warning delivery ladder, EMS WARNING_LADDER): the DM carries an Acknowledge button that tells EMS.
+const dmSchema = z.object({ discordUserId: discordId, content: z.string().trim().min(1).max(2000), ackUid: uidSchema.optional() });
 const autoWarnSchema = z.object({
     disabledProjects: z.union([z.literal("all"), z.array(z.string().min(1).max(64)).max(200)]),
 });
@@ -85,7 +87,7 @@ ladderRouter.post("/dm", json, async (req, res) => {
     const parsed = dmSchema.safeParse(req.body ?? {});
     if (!parsed.success)
         return invalid(res, parsed.error);
-    const { discordUserId, content } = parsed.data;
+    const { discordUserId, content, ackUid } = parsed.data;
     const client = botClient();
     const guild = botGuild(env.DISCORD_GUILD_ID);
     if (!client || !guild)
@@ -115,7 +117,8 @@ ladderRouter.post("/dm", json, async (req, res) => {
         if (Date.now() - at >= DM_WINDOW_MS)
             lastDmAt.delete(id);
     try {
-        await withTimeout(member.send({ content, allowedMentions: { parse: [] } }), dmSendTimeoutMs);
+        const components = ackUid ? [noticeAckRow(ackUid, discordUserId)] : undefined;
+        await withTimeout(member.send({ content, components, allowedMentions: { parse: [] } }), dmSendTimeoutMs);
     }
     catch (err) {
         if (err instanceof SendTimeout) {

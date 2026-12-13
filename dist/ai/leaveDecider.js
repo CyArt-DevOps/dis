@@ -275,8 +275,12 @@ async function reviewTimetable(req, days, ocr, policy, trail, reasonChecked) {
     if (!t.isExamTimetable)
         return retryOrException(req, policy, trail, reasonChecked, "The file you uploaded does not look like an exam timetable.");
     // 1. Official copy: letterhead / institution name, a signature or stamp, the student portal, or an official email.
-    const proof = officialProof(text);
-    trail.push(`official: ${proof ?? "none"}`);
+    const strict = process.env.EXAM_TIMETABLE_STRICT === "true";
+    const proof = officialProof(text, { strict });
+    trail.push(`official: ${proof ?? "none"}${strict ? " (letterhead/signature required)" : ""}`);
+    if (!proof && strict) {
+        return retryOrException(req, policy, trail, reasonChecked, "We need an official copy of your exam timetable: it must show your university or college letterhead, or be signed or stamped by the university or college. The copy you uploaded does not show either.");
+    }
     if (!proof) {
         return retryOrException(req, policy, trail, reasonChecked, "We need an official copy of your exam timetable: one that shows your university or college name (letterhead), or is signed or stamped, or a screenshot from your student portal, or the official email you received. The copy you uploaded does not show any of these.");
     }

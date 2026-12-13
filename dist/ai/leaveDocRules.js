@@ -202,13 +202,17 @@ const isEmail = (t) => (/\bfrom\s*:/i.test(t) && /\bsubject\s*:/i.test(t)) || /@
  * also on a cropped photo), a signature / authority (Controller of Examinations, Registrar, HOD, stamp …),
  * the student portal, or an official email. Returns what was found, or null.
  */
-export function officialProof(o) {
+export function officialProof(o, { strict = false } = {}) {
     if (hasLetterhead(o))
         return "letterhead";
     if (INSTITUTION.test(o.text))
         return "institution";
     if (SIGNED.test(o.text))
         return "signature";
+    // Flowchart 2026-12-13 ("Letter Head/Signature is mandatory", EXAM_TIMETABLE_STRICT=true): a portal screenshot or
+    // an email alone is not enough.
+    if (strict)
+        return null;
     if (PORTAL.test(o.text))
         return "portal";
     if (isEmail(o.text))

@@ -5,6 +5,7 @@ const KIND_OF = {
     deposit_refund: "refund",
     account_access: "alt_account",
     handover_meeting: "handover",
+    inactive_member: "inactive",
 };
 /**
  * A second topic: in the classifier's `also`, or the runner-up scoring above the classifier's own "sure"
@@ -211,6 +212,15 @@ export function yesNo(text) {
 // Messages (one place to edit wording; kind and simple)
 /** The EMS page where an intern makes a letter on the company letterhead. */
 export const LETTERHEAD_PAGE_DEFAULT = "EMS → Documents → Letter Head";
+/** The Letter Head questions for what EMS does not hold. */
+function letterQuestions(missing, domains) {
+    const q = [];
+    if (missing.includes("gender"))
+        q.push("• How the letter should refer to you: **He**, **She** or **They**");
+    if (missing.includes("domain"))
+        q.push(`• Your internship domain${domains.length ? `, one of: ${domains.map((d) => `**${d}**`).join(", ")}` : ""}`);
+    return q;
+}
 export const MSG = {
     completionHanded: (alsoRefund) => [
         "Thank you for reaching out, and congratulations on completing your project! 🎉",
@@ -226,6 +236,48 @@ export const MSG = {
     ].filter(Boolean).join("\n"),
     completionYes: "Thank you! I've passed your completion letter request to the Manager to confirm your handover. You'll receive the letter by email once it is issued.",
     completionNo: (page) => `No problem. Your completion letter will be ready after the handover. Until then, you can make a letter on the company letterhead yourself in EMS: **${page}**. All the best with your project!`,
+    /** TICKET_LETTERHEAD: the Letter Head PDF is attached to this message. */
+    letterheadSent: (alsoRefund) => [
+        "Thank you for reaching out!",
+        "A completion letter (and LOR) is given once you have **handed over your project**. Until then, here is your **Letter Head**: a certificate on the company letterhead that shows how many weeks of the internship you have completed so far. You can use it for your college. 📄",
+        "• **Already handed over your project?** Reply **yes** here and I'll pass your completion letter request to the Manager.",
+        alsoRefund ? "Your deposit refund question has been passed to the Manager and HR, and they will update you here." : "",
+    ].filter(Boolean).join("\n"),
+    letterheadAsk: (missing, domains, alsoRefund) => [
+        "Thank you for reaching out!",
+        "A completion letter (and LOR) is given once you have **handed over your project**. Until then, I can make your **Letter Head** right here: a certificate on the company letterhead that shows how many weeks you have completed so far.",
+        `For the letter, please reply with:`,
+        ...letterQuestions(missing, domains),
+        "*(Already handed over your project? Reply **yes** instead.)*",
+        alsoRefund ? "Your deposit refund question has been passed to the Manager and HR, and they will update you here." : "",
+    ].filter(Boolean).join("\n"),
+    letterheadAskAgain: (missing, domains) => ["Thank you! I still need:", ...letterQuestions(missing, domains)].join("\n"),
+    letterheadHr: "Thank you for reaching out! I couldn't make your letter automatically, so I've passed your request to HR. They will help you here, so there's no need to raise another ticket.",
+    completionNoSent: "No problem. Your completion letter will be ready after the handover; until then you can use the Letter Head above. All the best with your project!",
+    /** TICKET_COMPLETION: the Completion Certificate PDF is attached to this message. */
+    certificateSent: (alsoRefund) => [
+        "Congratulations on completing your internship! 🎉",
+        "Here is your **Internship Completion Certificate**. Your project is complete and you were present in the Final Handover Meeting, so it has been released to you.",
+        alsoRefund ? "Your deposit refund question has been passed to the Manager and HR, and they will update you here." : "",
+    ].filter(Boolean).join("\n"),
+    certificateAsk: (missing, domains, alsoRefund) => [
+        "Congratulations on completing your internship! 🎉 Your **Completion Certificate** has been released.",
+        "To make it, please reply with:",
+        ...letterQuestions(missing, domains),
+        alsoRefund ? "Your deposit refund question has been passed to the Manager and HR, and they will update you here." : "",
+    ].filter(Boolean).join("\n"),
+    certificateNotEligible: (projects) => [
+        `Thank you for reaching out! ${projects.length ? `Your project (**${projects.join("**, **")}**) is` : "Your project is"} marked complete, but you are not marked present in the **Final Handover Meeting**.`,
+        "The Completion Certificate is given only to interns who attended the Final Handover Meeting, so you are not eligible for it right now.",
+        "I've passed your request to the Manager and HR. If you did attend, they will check and update you here, so there's no need to raise another ticket.",
+    ].join("\n"),
+    certificateExtension: (until) => [
+        "Thank you for reaching out! Your project submission is marked **Incomplete**, so you have a **1-week extension**" + (until ? ` (until **${until}**)` : "") + " to finish it.",
+        "Once your Manager marks your submission Complete, your Completion Certificate is released, and you can ask for it here again.",
+    ].join("\n"),
+    certificatePendingMark: "Thank you for reaching out! You attended the Final Handover Meeting. Your Manager still has to mark your project submission; once it is marked Complete, your Completion Certificate is released. I've asked the Manager to do that, and you'll get an update here.",
+    certificateRefused: "Thank you for reaching out. Your project submission was still incomplete after the 1-week extension, and the company has decided not to give the Completion Certificate. I've passed your message to the Manager in case you have questions.",
+    certificateHr: "Thank you for reaching out! Your Completion Certificate has been released, but I couldn't make it automatically, so I've passed your request to HR. They will send it to you here, so there's no need to raise another ticket.",
     refund: "Thank you for reaching out about your deposit refund. I've passed this to the Manager and HR, who handle refunds. They will update you here, so there's no need to raise another ticket.",
     altAsk: [
         "Thank you for reaching out! Many interns joined Discord with two accounts, and a second account is not linked to EMS. Let me check your details.",

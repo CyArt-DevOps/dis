@@ -6,7 +6,7 @@ import { FAVICON_PNG_B64, LOGO_PNG_B64 } from "./brand.js";
  * Mounted before the auth guard in server.ts.
  */
 const UPDATED = "19 October 2026";
-const CONTACT = "inquiry@cyart.io";
+const CONTACT = "query@cyart.io";
 function page(title, body) {
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
