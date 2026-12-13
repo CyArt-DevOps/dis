@@ -9,18 +9,30 @@ import { assignRoles } from "../services/onboarding.js";
 import { leaveApprovalsChannel } from "../services/leave.js";
 import { memberEmail } from "../services/memberEmail.js";
 import { dmPaused } from "../services/notify.js";
+import { requestLetterhead } from "../services/letterhead.js";
+import { requestCompletion } from "../services/completion.js";
+import { ASK_IDENTIFY, confirmText, confirmable, reportInactiveMember, resolveInactiveMembers, teamReportsOn } from "../services/teamReports.js";
 import {
   LETTERHEAD_PAGE_DEFAULT, MSG, classifyTicket, hasDetails, decideAlt, missingAltDetails, namesADay, parseAltDetails, yesNo,
   type AltOutcome, type AltRecords, type Classified, type TicketKind,
 } from "../ai/ticketRules.js";
 import { TicketRag } from "../ai/ticketRag.js";
+import { handleTicket } from "../ai/ticketAgent.js";
+import { KnowledgeBase } from "../ai/rag.js";
 
 /**
  * Automatic answers for four kinds of support tickets (user's rules, 2026-12-13; rules in src/ai/ticketRules.ts):
  *
  *   completion   handover done (Tenure Completed form) → passed to the Manager; otherwise the intern is told the
  *                letter comes after the handover and how to make a letterhead letter in EMS meanwhile; a later
- *                "yes, handed over" → passed to the Manager
+ *                "yes, handed over" → passed to the Manager. With TICKET_LETTERHEAD=true the bot makes the EMS
+ *                "Letter Head" itself (EMS fills it from its records, logs it in Documents → Logs) and attaches
+ *                the PDF in the ticket; what EMS does not hold (He/She/They, domain) is asked once, then once
+ *                more; EMS cannot make it → HR with the reason. With TICKET_COMPLETION=true EMS is asked first for
+ *                the Completion Certificate (hrbot D6): released (marked present in the Final Handover Meeting of
+ *                a Complete project) → the PDF is posted; project Complete but not marked present → told they are
+ *                not eligible, passed to the Manager and HR; no Complete project → the path above, unchanged.
+ *                "Yes, handed over" asks EMS again before passing to the Manager. Replays skip the EMS check.
  *   refund       passed to the Manager and HR: roles pinged in the ticket, one line in #leave-approvals
  *   alt_account  asks Name, Project, Module and Pod, Email → our records (roles, member profile, Tenure Completed
  *                form, EMS email for this Discord id) → project matches: the account is updated through the normal
@@ -39,9 +51,13 @@ const PREFIX = "ticketAuto:";
 const REPLAY = "ticketReplay:";
 const MAX_TEXT = 4000;
 export const ticketAutoLive = (env: Record<string, string | undefined> = process.env) => env.TICKET_AUTO === "true";
+export const letterheadLive = (env: Record<string, string | undefined> = process.env) => env.TICKET_LETTERHEAD === "true";
+/** Flowchart 2026-12-13: tickets no flow answers are tried with the knowledge base (RAG); not answerable → the Manager. */
+export const ragLive = (env: Record<string, string | undefined> = process.env) => env.TICKET_RAG === "true";
+export const completionLive = (env: Record<string, string | undefined> = process.env) => env.TICKET_COMPLETION === "true";
 export const letterheadPage = (env: Record<string, string | undefined> = process.env) => env.EMS_LETTERHEAD_PAGE?.trim() || LETTERHEAD_PAGE_DEFAULT;
 
-type Step = "asked_details" | "asked" | "asked_again" | "answered" | "done" | "hr" | "stopped" | "none";
+type Step = "asked_details" | "inactive_ask" | "inactive_confirm" | "asked" | "asked_again" | "letter_details" | "letter_again" | "cert_details" | "cert_again" | "answered" | "done" | "hr" | "stopped" | "none";
 export interface TicketAutoState {
   kind: TicketKind | null;
   step: Step;
@@ -50,6 +66,16 @@ export interface TicketAutoState {
   text?: string;
   /** outcome note for the audit trail */
   note?: string;
+  /** completion: the Letter Head PDF was posted in the ticket */
+  letterSent?: boolean;
+  /** completion: the Completion Certificate PDF was posted in the ticket */
+  certSent?: boolean;
+  /** inactive: the members shown to the reporter to confirm (Discord ids) */
+  memberIds?: string[];
+  /** inactive: how many times the reporter was asked who they mean */
+  rounds?: number;
+  /** inactive: members with no Discord link (HR handles them after the confirmation) */
+  hrNames?: string[];
 }
 
 export async function readTicketState(id: number): Promise<TicketAutoState | null> {
@@ -98,15 +124,18 @@ function roleIds(guild: Guild, names: string[]): string[] {
   return names.map((n) => guild.roles.cache.find((r) => r.name === n)?.id).filter((x): x is string => !!x);
 }
 
-/** A reply to the intern in the ticket; `pingRoles` are mentioned under it (not in replays). */
-async function say(c: Ctx, content: string, pingRoles: string[] = []) {
-  if (!c.ch || !("send" in c.ch)) return;
+type File = { attachment: Buffer; name: string };
+
+/** A reply to the intern in the ticket; `pingRoles` are mentioned under it (not in replays); `files` attached. */
+async function say(c: Ctx, content: string, pingRoles: string[] = [], files: File[] = []): Promise<boolean> {
+  if (!c.ch || !("send" in c.ch)) return false;
   const roles = c.replay ? [] : roleIds(c.guild, pingRoles);
   const head = c.replay ? "" : `<@${c.ticket.openerId}> `;
   const tail = roles.length ? `\n${roles.map((r) => `<@&${r}>`).join(" ")} this ticket needs you.` : c.replay && pingRoles.length ? `\n*(would ping: ${pingRoles.join(", ")})*` : "";
-  await c.ch
-    .send({ content: `${head}${content}${tail}`.slice(0, 1990), allowedMentions: { users: c.replay ? [] : [c.ticket.openerId], roles } })
-    .catch((err) => logger.warn({ err, ticket: c.ticket.id }, "Could not post the automatic ticket reply"));
+  return c.ch
+    .send({ content: `${head}${content}${tail}`.slice(0, 1990), allowedMentions: { users: c.replay ? [] : [c.ticket.openerId], roles }, ...(files.length ? { files } : {}) })
+    .then(() => true)
+    .catch((err) => { logger.warn({ err, ticket: c.ticket.id }, "Could not post the automatic ticket reply"); return false; });
 }
 
 /** One line for staff in a staff channel; in a replay the line is shown in the thread instead. */
@@ -139,10 +168,11 @@ async function letIn(c: Ctx, roles: string[]) {
 }
 
 /** Pass the ticket on: the roles are let in and pinged in the ticket, and one line goes to #leave-approvals. */
-async function passOn(c: Ctx, reply: string, roles: string[], line: string) {
+async function passOn(c: Ctx, reply: string, roles: string[], line: string, files: File[] = []): Promise<boolean> {
   await letIn(c, roles);
-  await say(c, reply, roles);
+  const posted = await say(c, reply, roles, files);
   await staffNote(c, leaveApprovalsChannel(c.guild), "leave-approvals", `${line} (${roles.join(" + ")})`);
+  return posted;
 }
 
 function managerOffice(guild: Guild): TextChannel | undefined {
@@ -246,10 +276,208 @@ async function handleAlt(c: Ctx, state: TicketAutoState, text: string): Promise<
   return { ...state, step: "answered", text: all, note: `updated from ${outcome.from}` };
 }
 
+const REFUND_LINE = "Deposit refund question (in a completion letter ticket)";
+/**
+ * "Yes, handed over" in answer to the Letter Head question (a bare "done" may be about the domain). Any "no / not /
+ * yet / still" means it is not: "No, I haven't handed over yet. She, VAPT" is the details.
+ */
+export const saysHandedOver = (t: string) =>
+  !/\b(no|not|nope|haven'?t|hasn'?t|didn'?t|yet|still|ongoing|in progress)\b/i.test(t) &&
+  /^\s*(yes|yeah|yep|yup|ya)\b|handed (it |my project )?over|handover (is )?(done|completed)/i.test(t);
+
+/**
+ * TICKET_LETTERHEAD: ask EMS for the intern's Letter Head and post it in the ticket. `reply` is everything the
+ * intern has answered to the bot's Letter Head question so far. A refund asked in the same ticket is passed to
+ * the Manager and HR with the first answer only. In a replay nothing is made: a note says what would happen.
+ */
+async function letterhead(c: Ctx, state: TicketAutoState, reply: string): Promise<TicketAutoState> {
+  const first = state.step === "none";
+  const refundRoles = first && state.alsoRefund ? ["Manager", "HR"] : [];
+  const post = (msg: string, files: File[] = []) =>
+    refundRoles.length ? passOn(c, msg, refundRoles, REFUND_LINE, files) : say(c, msg, [], files);
+  if (c.replay) {
+    await post(`${MSG.letterheadSent(Boolean(state.alsoRefund))}\n*(test replay: the Letter Head would be made in EMS and attached here)*`);
+    return { ...state, step: "asked", letterSent: true, note: "replay: letter head not made" };
+  }
+  const r = await requestLetterhead({ discordId: c.ticket.openerId, ticketRef: String(c.ticket.id), reply });
+  if (r.result === "ok") {
+    const posted = await post(MSG.letterheadSent(Boolean(state.alsoRefund)), [{ attachment: r.pdf, name: r.filename }]);
+    if (posted) {
+      logger.info({ ticket: c.ticket.id, weeks: r.values?.Weeks }, "Letter Head posted in the ticket");
+      return { ...state, step: "asked", text: undefined, letterSent: true, note: "letter head posted" };
+    }
+    // made and logged in EMS but the post failed (file too big, no permission): a person sends it
+    await passOn(c, MSG.letterheadHr, ["HR"], "Letter Head was made in EMS (Documents → Logs) but could not be posted in the ticket; please send it");
+    return { ...state, step: "hr", note: "letter head made, post failed" };
+  }
+  if (r.result === "needs" && state.step !== "letter_again") {
+    const again = state.step === "letter_details";
+    await (again ? say(c, MSG.letterheadAskAgain(r.missing, r.domains)) : post(MSG.letterheadAsk(r.missing, r.domains, Boolean(state.alsoRefund))));
+    return { ...state, step: again ? "letter_again" : "letter_details", text: reply || undefined, note: `letter head needs ${r.missing.join(", ")}` };
+  }
+  const reason = r.result === "needs" ? `details still missing (${r.missing.join(", ")})` : r.message;
+  await passOn(c, MSG.letterheadHr, first && state.alsoRefund ? ["HR", "Manager"] : ["HR"], `Letter Head could not be made automatically: ${reason}${first && state.alsoRefund ? "; also asks about the deposit refund" : ""}`);
+  return { ...state, step: "hr", note: `letter head: ${reason}` };
+}
+
+/**
+ * TICKET_COMPLETION: ask EMS for the intern's Completion Certificate (hrbot D6). Returns the next state, or null when
+ * EMS says there is no Complete project (or cannot tell): the caller then goes on as before. `first` = the ticket's
+ * first answer (a refund asked in it is passed on with this one); `reply` = all the intern's answers to the
+ * certificate question so far. Never called in a replay.
+ */
+async function certificate(c: Ctx, state: TicketAutoState, reply: string, first: boolean): Promise<TicketAutoState | null> {
+  const r = await requestCompletion({ discordId: c.ticket.openerId, ticketRef: String(c.ticket.id), reply });
+  const refund = first && Boolean(state.alsoRefund);
+  const post = (msg: string, files: File[] = []) => (refund ? passOn(c, msg, ["Manager", "HR"], REFUND_LINE, files) : say(c, msg, [], files));
+  if (r.result === "ok") {
+    const posted = await post(MSG.certificateSent(refund), [{ attachment: r.pdf, name: r.filename }]);
+    if (posted) {
+      logger.info({ ticket: c.ticket.id, reissued: r.reissued }, "Completion Certificate posted in the ticket");
+      return { ...state, step: "done", text: undefined, certSent: true, note: r.reissued ? "completion certificate posted again" : "completion certificate posted" };
+    }
+    await passOn(c, MSG.certificateHr, ["HR"], "Completion Certificate was made in EMS (Documents → Logs) but could not be posted in the ticket; please send it");
+    return { ...state, step: "hr", note: "completion certificate made, post failed" };
+  }
+  if (r.result === "needs" && state.step !== "cert_again") {
+    const again = state.step === "cert_details";
+    await (again ? say(c, MSG.letterheadAskAgain(r.missing, r.domains)) : post(MSG.certificateAsk(r.missing, r.domains, refund)));
+    return { ...state, step: again ? "cert_again" : "cert_details", text: reply || undefined, note: `completion certificate needs ${r.missing.join(", ")}` };
+  }
+  if (r.result === "pending_mark") {
+    await passOn(c, MSG.certificatePendingMark, ["Manager"], `Completion letter request: present at the handover (${r.projects.join(", ") || "?"}), project submission not marked yet; please mark it in EMS (Handover tab)`);
+    return { ...state, step: "done", note: "present, submission not marked → Manager" };
+  }
+  if (r.result === "extension") {
+    await post(MSG.certificateExtension(r.until));
+    return { ...state, step: "done", note: `submission incomplete, extension until ${r.until ?? "?"}` };
+  }
+  if (r.result === "not_eligible" && r.refused) {
+    await passOn(c, MSG.certificateRefused, ["Manager"], `Completion letter request: certificate refused after the extension (${r.projects.join(", ") || "?"})`);
+    return { ...state, step: "done", note: "certificate refused after the extension → Manager informed" };
+  }
+  if (r.result === "not_eligible") {
+    await passOn(c, MSG.certificateNotEligible(r.projects), ["Manager", "HR"], `Completion letter request: project complete (${r.projects.join(", ") || "?"}) but the intern is not marked present in the Final Handover Meeting${refund ? "; also asks about the deposit refund" : ""}`);
+    return { ...state, step: "hr", note: "not marked present in the handover → Manager + HR" };
+  }
+  if (["not_complete", "not_found", "not_intern", "off", "unavailable"].includes(r.result)) {
+    if (r.result !== "not_complete") logger.info({ ticket: c.ticket.id, result: r.result }, "No Completion Certificate from EMS; going on as before");
+    return null;
+  }
+  const reason = r.result === "needs" ? `details still missing (${r.missing.join(", ")})` : r.message;
+  await passOn(c, MSG.certificateHr, refund ? ["HR", "Manager"] : ["HR"], `Completion Certificate is released but could not be made automatically: ${reason}${refund ? "; also asks about the deposit refund" : ""}`);
+  return { ...state, step: "hr", note: `completion certificate: ${reason}` };
+}
+
+/** "Yes, handed over": the certificate if EMS has released it, else the Manager confirms the handover (as before). */
+async function handedOver(c: Ctx, state: TicketAutoState): Promise<TicketAutoState> {
+  if (completionLive() && !c.replay) {
+    const r = await certificate(c, { ...state, step: "none" }, "", false);
+    if (r) return r;
+  }
+  await passOn(c, MSG.completionYes, ["Manager"], "Completion letter request; the intern says the handover is done, please confirm");
+  return { ...state, step: "done", note: "says handed over → Manager" };
+}
+
 async function load(guild: Guild, id: number): Promise<Ctx | null> {
   const t = await prisma.ticket.findUnique({ where: { id } });
   if (!t || t.guildId !== guild.id || t.status !== "open") return null;
   return { guild, ticket: { id: t.id, openerId: t.openerId, channelId: t.channelId, subject: t.subject }, ch: await channelOf(guild, t.channelId), replay: await isReplay(id) };
+}
+
+/**
+ * Team Lead / Pod Rep says members are not working (flowchart 2026-12-13): the bot first shows who it understood
+ * (full name, Discord id, masked email) or asks for them; only after the reporter's "yes" does EMS warn exactly those.
+ * Asked three times without a member to confirm, or EMS not answering → HR.
+ */
+const INACTIVE_MAX_ROUNDS = 3;
+/** Pure. A plain "yes" to the member list: the first word, with nothing new after it (no mention, id or email). */
+const YES_WORD = "(yes|yeah|yep|yup|ya|ok|okay|confirm|confirmed|correct|right|go ahead|please|that'?s right|all correct)";
+const BARE_YES = new RegExp(`^\\s*${YES_WORD}([\\s,.!]+${YES_WORD})*[\\s.!]*$`, "i");
+/** Pure. A bare "yes" to the member list ("yes", "Yes, correct."). "Yes, except Ravi" is not a yes: the bot asks again. */
+export const confirmsList = (text: string): boolean => BARE_YES.test(text);
+async function inactiveResolve(c: Ctx, state: TicketAutoState, text: string): Promise<TicketAutoState> {
+  const rounds = (state.rounds ?? 0) + 1;
+  // The reason the member reads is the first message; each later reply is a new list of who is meant.
+  const all = (state.text ?? text).slice(-MAX_TEXT);
+  if (c.replay) {
+    await say(c, `*(replay: would look up the members in EMS and ask the reporter to confirm them)*`);
+    return { ...state, kind: "inactive", step: "done", note: "inactive member report (replay)" };
+  }
+  const r = await resolveInactiveMembers({ reporterId: c.ticket.openerId, text });
+  if (r?.notLead) {
+    // Not a Team Lead / Pod Rep: the ticket stays with staff, as before the automation.
+    return { ...state, kind: null, step: "none", note: "inactive member report from someone who leads no team" };
+  }
+  if (!r) {
+    await passOn(c, "We could not process this right now, so HR will look at it.", ["HR"], "Inactive-member report: EMS did not answer or the reporter is not in EMS");
+    return { ...state, kind: "inactive", step: "hr", note: "inactive: EMS resolve failed" };
+  }
+  const ok = confirmable(r);
+  if (!ok.length) {
+    if (rounds >= INACTIVE_MAX_ROUNDS) {
+      await passOn(c, "Thank you. I could not match these members in EMS, so HR will look at it.", ["HR"], "Inactive-member report: members could not be identified");
+      return { ...state, kind: "inactive", step: "hr", text: all, rounds, note: "inactive: members not identified" };
+    }
+    await say(c, r.members.length || r.unknownIds.length ? `${confirmText(r).split("\n\nReply")[0]}\n\n${ASK_IDENTIFY}` : ASK_IDENTIFY);
+    return { ...state, kind: "inactive", step: "inactive_ask", text: all, rounds, note: "inactive: asked who" };
+  }
+  await say(c, confirmText(r));
+  const hrNames = r.members.filter((m) => m.allowed && !m.memberDiscordId).map((m) => m.name);
+  return { ...state, kind: "inactive", step: "inactive_confirm", text: all, rounds, memberIds: ok.map((m) => m.memberDiscordId!), hrNames, note: "inactive: asked to confirm" };
+}
+
+/** "yes": EMS warns exactly the confirmed members; the reply (and any HR hand-off) goes in the ticket. */
+async function inactiveConfirmed(c: Ctx, state: TicketAutoState): Promise<TicketAutoState> {
+  const out = await reportInactiveMember({
+    reporterId: c.ticket.openerId, text: state.text ?? "", memberIds: state.memberIds ?? [], confirmed: true,
+    subject: c.ticket.subject, ticketChannelId: c.ticket.channelId,
+  });
+  if (!out.handled) {
+    await passOn(c, "Thank you. HR will look at this.", ["HR"], "Inactive-member report: team reports are switched off");
+    return { ...state, step: "hr", note: "inactive: switched off at confirmation" };
+  }
+  if (out.toHr || state.hrNames?.length) {
+    const extra = state.hrNames?.length ? `\n\nHR will handle: ${state.hrNames.join(", ")} (no Discord account linked in EMS).` : "";
+    await passOn(c, `${out.reply}${extra}`, ["HR"], `Inactive-member report: some members need HR${state.hrNames?.length ? ` (no Discord: ${state.hrNames.join(", ")})` : ""}`);
+    return { ...state, step: "hr", note: "inactive: confirmed, part needs HR" };
+  }
+  await say(c, out.reply);
+  return { ...state, step: "done", note: "inactive: confirmed, warned" };
+}
+
+let kbCache: KnowledgeBase | null | undefined;
+function knowledgeBase(): KnowledgeBase | null {
+  if (kbCache !== undefined) return kbCache;
+  try { kbCache = KnowledgeBase.fromDir(process.env.TICKET_KB_DIR ?? join(process.cwd(), "kb")); } catch (err) {
+    logger.warn({ err }, "Ticket knowledge base could not load; unanswered tickets stay with staff");
+    kbCache = null;
+  }
+  return kbCache;
+}
+/** Tests swap the knowledge base. */
+export function setTicketKnowledgeBase(kb: KnowledgeBase | null | undefined) { kbCache = kb; }
+
+/**
+ * Flowchart 2026-12-13, TICKET_RAG: a general question no flow answers is answered from the knowledge base (a grounded
+ * answer with a citation, src/ai/ticketAgent.ts); not answerable → passed to the Manager. Other topics (leave,
+ * documents …) stay with staff as before.
+ */
+async function generalAnswer(c: Ctx, s: TicketAutoState, details: string): Promise<TicketAutoState> {
+  const kb = knowledgeBase();
+  if (!kb) return s;
+  if (c.replay) {
+    await say(c, "*(replay: would answer from the knowledge base, or pass the ticket to the Manager)*");
+    return { ...s, step: "done", note: "rag (replay)" };
+  }
+  const d = await handleTicket({ subject: c.ticket.subject, messages: [details] }, { kb });
+  if (d.category !== "general") return s;
+  if (d.action === "answer") {
+    await say(c, d.reply);
+    return { ...s, step: "done", note: `rag answer: ${d.note}` };
+  }
+  await passOn(c, d.reply, ["Manager"], `Ticket not answerable from the knowledge base (${d.note})`);
+  return { ...s, step: "hr", note: `rag → Manager: ${d.note}` };
 }
 
 /** Act on a classified ticket: the first answer of the four flows. */
@@ -257,17 +485,24 @@ async function answer(c: Ctx, cls: Classified, details: string): Promise<TicketA
   const s: TicketAutoState = { kind: cls.kind, step: "none", note: cls.why };
   switch (cls.kind) {
     case null:
+      // Sensitive matters and quitting always stay with a person.
+      if (ragLive() && cls.why !== "sensitive topic" && cls.why !== "discontinuation") return generalAnswer(c, s, details);
       return s;
     case "refund":
       await passOn(c, MSG.refund, ["Manager", "HR"], "Deposit refund question");
       return { ...s, step: "done" };
     case "completion": {
+      if (completionLive() && !c.replay) {
+        const cert = await certificate(c, { ...s, step: "none", alsoRefund: cls.alsoRefund }, "", true);
+        if (cert) return cert;
+      }
       const tenure = await prisma.tenureCompletion.findUnique({ where: { userId: c.ticket.openerId } }).catch(() => null);
       if (tenure?.handoverDone) {
         const roles = cls.alsoRefund ? ["Manager", "HR"] : ["Manager"];
         await passOn(c, MSG.completionHanded(Boolean(cls.alsoRefund)), roles, `Completion letter request; handover done per the Tenure Completed form${tenure.handoverDate ? ` (${tenure.handoverDate})` : ""}${cls.alsoRefund ? "; also asks about the deposit refund" : ""}`);
         return { ...s, step: "done", alsoRefund: cls.alsoRefund };
       }
+      if (letterheadLive()) return letterhead(c, { ...s, step: "none", alsoRefund: cls.alsoRefund }, "");
       if (cls.alsoRefund) await passOn(c, MSG.completionAsk(letterheadPage(), true), ["Manager", "HR"], "Deposit refund question (in a completion letter ticket)");
       else await say(c, MSG.completionAsk(letterheadPage(), false));
       return { ...s, step: "asked", alsoRefund: cls.alsoRefund };
@@ -278,11 +513,17 @@ async function answer(c: Ctx, cls: Classified, details: string): Promise<TicketA
     case "handover":
       await say(c, MSG.handoverAsk);
       return { ...s, step: "asked" };
+    case "inactive":
+      // Off (TEAM_REPORTS_AUTO): the ticket stays with staff, as before.
+      if (!teamReportsOn()) return { ...s, kind: null, note: "inactive member report; team reports off" };
+      return inactiveResolve(c, s, [c.ticket.subject, details].filter(Boolean).join("\n"));
   }
 }
 
 /** Handover and account tickets start with their own questions, so they need no "tell me more" first. */
 const ASKS_ITSELF: (TicketKind | null)[] = ["handover", "alt_account"];
+/** Inactive-member reports ask who is meant themselves, but only when they are switched on (off = as before). */
+const asksItself = (kind: TicketKind | null) => ASKS_ITSELF.includes(kind) || (kind === "inactive" && teamReportsOn());
 
 /**
  * First answer, right after the ticket is created. Returns the state written, or null when nothing was done
@@ -303,7 +544,7 @@ export async function startTicketAuto(guild: Guild, id: number, input: { subject
     const cls = classifyTicket({ subject: input.subject, messages: [input.details] }, intentOf);
     let s: TicketAutoState;
     const heldBack = cls.why === "sensitive topic" || cls.why === "discontinuation";
-    if (!hasDetails(input.details) && !heldBack && !ASKS_ITSELF.includes(cls.kind)) {
+    if (!hasDetails(input.details) && !heldBack && !asksItself(cls.kind)) {
       await say(c, MSG.askDetails);
       s = { kind: null, step: "asked_details", note: `no details (${cls.why})` };
     } else {
@@ -333,12 +574,14 @@ export async function handleTicketReply(guild: Guild, id: number, text: string):
   if (!ticketAutoLive() || !text.trim()) return null;
   try {
     const state = await readTicketState(id);
-    if (!state || !["asked_details", "asked", "asked_again", "answered"].includes(state.step)) return null;
+    if (!state || !["asked_details", "inactive_ask", "inactive_confirm", "asked", "asked_again", "letter_details", "letter_again", "cert_details", "cert_again", "answered"].includes(state.step)) return null;
     if (state.step !== "asked_details" && !state.kind) return null;
     const c = await load(guild, id);
     if (!c) return null;
     let next = state;
     if (state.step === "asked_details") next = await onDetails(c, text);
+    else if (state.kind === "inactive" && state.step === "inactive_confirm" && confirmsList(text)) next = await inactiveConfirmed(c, state);
+    else if (state.kind === "inactive") next = await inactiveResolve(c, state, text);
     else if (state.kind === "alt_account") next = await handleAlt(c, state, text);
     else if (state.kind === "handover" && state.step !== "answered") {
       if (namesADay(text) || state.step === "asked_again") {
@@ -349,13 +592,25 @@ export async function handleTicketReply(guild: Guild, id: number, text: string):
         await say(c, MSG.handoverAskAgain);
         next = { ...state, step: "asked_again" };
       }
+    } else if (state.kind === "completion" && (state.step === "letter_details" || state.step === "letter_again")) {
+      if (saysHandedOver(text)) {
+        next = await handedOver(c, state);
+      } else {
+        next = await letterhead(c, state, `${state.text ?? ""}\n${text}`.trim());
+      }
+    } else if (state.kind === "completion" && (state.step === "cert_details" || state.step === "cert_again")) {
+      const all = `${state.text ?? ""}\n${text}`.trim();
+      next = (await certificate(c, state, all, false)) ?? state;
+      if (next === state) {
+        await passOn(c, MSG.certificateHr, ["HR"], "Completion Certificate could not be made automatically: EMS stopped answering");
+        next = { ...state, step: "hr", note: "completion certificate: EMS stopped answering" };
+      }
     } else if (state.kind === "completion" && state.step === "asked") {
       const yn = yesNo(text);
       if (yn === true) {
-        await passOn(c, MSG.completionYes, ["Manager"], "Completion letter request; the intern says the handover is done, please confirm");
-        next = { ...state, step: "done", note: "says handed over → Manager" };
+        next = await handedOver(c, state);
       } else if (yn === false) {
-        await say(c, MSG.completionNo(letterheadPage()));
+        await say(c, state.letterSent ? MSG.completionNoSent : MSG.completionNo(letterheadPage()));
         next = { ...state, step: "done", note: "still working → letterhead" };
       }
     }

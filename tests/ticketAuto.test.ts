@@ -37,6 +37,10 @@ vi.mock("../src/services/leave.js", () => ({ leaveApprovalsChannel: () => ({ sen
 const emsEmail = vi.fn(async () => ({ email: null, source: null }) as Record<string, unknown>);
 vi.mock("../src/services/memberEmail.js", () => ({ memberEmail: emsEmail }));
 vi.mock("../src/services/notify.js", () => ({ dmPaused: () => false }));
+const requestLetterhead = vi.fn(async (_: unknown) => ({ result: "unavailable", message: "not set" }) as Record<string, unknown>);
+vi.mock("../src/services/letterhead.js", () => ({ requestLetterhead }));
+const requestCompletion = vi.fn(async (_: unknown) => ({ result: "not_complete", message: "x" }) as Record<string, unknown>);
+vi.mock("../src/services/completion.js", () => ({ requestCompletion }));
 
 const { startTicketAuto, handleTicketReply, onTicketChannelMessage, readTicketState } = await import("../src/interactions/ticketAuto.js");
 
@@ -72,6 +76,11 @@ beforeEach(() => {
   memberFindMany.mockResolvedValue([]);
   membership.mockReturnValue({});
   emsEmail.mockResolvedValue({ email: null, source: null });
+  requestLetterhead.mockReset();
+  delete process.env.TICKET_LETTERHEAD;
+  requestCompletion.mockReset();
+  requestCompletion.mockResolvedValue({ result: "not_complete", message: "x" });
+  delete process.env.TICKET_COMPLETION;
 });
 afterEach(() => { delete process.env.TICKET_AUTO; });
 
@@ -284,5 +293,269 @@ describe("messages in the ticket", () => {
     await onTicketChannelMessage(msg("u1", "Monday", { channel: { name: "general" } }));
     await onTicketChannelMessage(msg("u1", "Monday", { author: { id: "u1", bot: true } }));
     expect(ticketFindFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("completion with TICKET_LETTERHEAD: the bot makes the EMS Letter Head and posts it", () => {
+  const PDF = Buffer.from("%PDF-1.3 test");
+  const ok = { result: "ok", filename: "Letter Head - Ravi Kumar.pdf", pdf: PDF, values: { Weeks: "21" } };
+  const sent = (i: number) => send.mock.calls[i]![0] as { content: string; files?: { attachment: Buffer; name: string }[] };
+  beforeEach(() => { process.env.TICKET_LETTERHEAD = "true"; });
+
+  it("EMS holds everything → PDF attached in the ticket at once; 'yes' later → Manager", async () => {
+    requestLetterhead.mockResolvedValue(ok);
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "need it for college" });
+    expect(requestLetterhead).toHaveBeenCalledWith({ discordId: "u1", ticketRef: "7", reply: "" });
+    const m = sent(0);
+    expect(m.content).toContain("here is your **Letter Head**");
+    expect(m.files).toEqual([{ attachment: PDF, name: "Letter Head - Ravi Kumar.pdf" }]);
+    expect(m.content).not.toContain("<@&");
+    expect(approvalsSend).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ kind: "completion", step: "asked", letterSent: true });
+    await handleTicketReply(guild, 7, "yes, handed over yesterday");
+    expect(lastSaid()).toContain("passed your completion letter request to the Manager");
+  });
+
+  it("'not yet' after the letter → points to the letter above, not to EMS", async () => {
+    requestLetterhead.mockResolvedValue(ok);
+    await startTicketAuto(guild, 7, { subject: "LOR", details: "I need a recommendation letter for my college" });
+    await handleTicketReply(guild, 7, "not yet, still working");
+    expect(lastSaid()).toContain("use the Letter Head above");
+    expect(lastSaid()).not.toContain("EMS →");
+  });
+
+  it("EMS lacks gender and domain → asks; the reply goes back to EMS; then the PDF", async () => {
+    requestLetterhead.mockResolvedValueOnce({ result: "needs", missing: ["gender", "domain"], domains: ["VAPT", "SOC"] }).mockResolvedValueOnce(ok);
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    expect(lastSaid()).toContain("**He**, **She** or **They**");
+    expect(lastSaid()).toContain("**VAPT**, **SOC**");
+    expect(state().step).toBe("letter_details");
+    await onTicketChannelMessage({ guild, channelId: "c1", channel: { name: "ticket-7" }, author: { id: "u1", bot: false }, content: "She, VAPT", member: null } as never);
+    expect(requestLetterhead).toHaveBeenLastCalledWith({ discordId: "u1", ticketRef: "7", reply: "She, VAPT" });
+    expect(sent(send.mock.calls.length - 1).files?.[0]?.name).toBe("Letter Head - Ravi Kumar.pdf");
+    expect(state()).toMatchObject({ step: "asked", letterSent: true });
+  });
+
+  it("asks once more with everything said so far, then HR", async () => {
+    requestLetterhead.mockResolvedValue({ result: "needs", missing: ["domain"], domains: ["VAPT"] });
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    await handleTicketReply(guild, 7, "he");
+    expect(lastSaid()).toContain("I still need");
+    expect(state().step).toBe("letter_again");
+    await handleTicketReply(guild, 7, "web stuff");
+    expect(requestLetterhead).toHaveBeenLastCalledWith({ discordId: "u1", ticketRef: "7", reply: "he\nweb stuff" });
+    expect(lastSaid()).toContain("passed your request to HR");
+    expect(lastSaid()).toContain("<@&r-hr>");
+    expect((approvalsSend.mock.calls[0]![0] as { content: string }).content).toContain("details still missing (domain)");
+    expect(state().step).toBe("hr");
+  });
+
+  it("'yes, handed over' instead of the details → Manager, no letter made", async () => {
+    requestLetterhead.mockResolvedValue({ result: "needs", missing: ["gender"], domains: [] });
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    await handleTicketReply(guild, 7, "Yes I have handed over my project");
+    expect(requestLetterhead).toHaveBeenCalledTimes(1);
+    expect(lastSaid()).toContain("passed your completion letter request to the Manager");
+  });
+
+  it("'No, I haven't handed over yet. She, VAPT' is the details, not a handover", async () => {
+    requestLetterhead.mockResolvedValueOnce({ result: "needs", missing: ["gender", "domain"], domains: ["VAPT"] }).mockResolvedValueOnce(ok);
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    await handleTicketReply(guild, 7, "No, I haven't handed over yet. She, VAPT");
+    expect(requestLetterhead).toHaveBeenCalledTimes(2);
+    expect(said().join("\n")).not.toContain("passed your completion letter request to the Manager");
+    expect(sent(send.mock.calls.length - 1).files).toHaveLength(1);
+    expect(approvalsSend).not.toHaveBeenCalled();
+  });
+
+  it("the post fails in a refund ticket too → HR, not marked as sent", async () => {
+    requestLetterhead.mockResolvedValue(ok);
+    send.mockRejectedValueOnce(new Error("Missing Permissions"));
+    await startTicketAuto(guild, 7, { subject: "Internship certificate and deposit refund", details: "I need a letter for college and my security deposit refund" });
+    expect(approvalsSend.mock.calls.map((c) => (c[0] as { content: string }).content).join("\n")).toContain("could not be posted");
+    expect(state()).toMatchObject({ step: "hr" });
+    expect(state().letterSent).toBeUndefined();
+  });
+
+  it("EMS cannot make it (not current / down) → HR with the reason", async () => {
+    requestLetterhead.mockResolvedValue({ result: "not_current", message: "the internship is not current in EMS" });
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    expect(lastSaid()).toContain("passed your request to HR");
+    expect((approvalsSend.mock.calls[0]![0] as { content: string }).content).toContain("the internship is not current in EMS");
+    expect(state()).toMatchObject({ step: "hr" });
+  });
+
+  it("a refund in the same ticket → Manager and HR pinged with the letter", async () => {
+    requestLetterhead.mockResolvedValue(ok);
+    await startTicketAuto(guild, 7, { subject: "Internship certificate and deposit refund", details: "I need a letter for college and my security deposit refund" });
+    const m = sent(0);
+    expect(m.files).toHaveLength(1);
+    expect(m.content).toContain("deposit refund question has been passed");
+    expect(m.content).toContain("<@&r-mgr> <@&r-hr>");
+  });
+
+  it("the post fails (e.g. no permission) → HR is told the letter is in EMS Logs", async () => {
+    requestLetterhead.mockResolvedValue(ok);
+    send.mockRejectedValueOnce(new Error("Missing Permissions"));
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    expect((approvalsSend.mock.calls[0]![0] as { content: string }).content).toContain("could not be posted");
+    expect(state().step).toBe("hr");
+  });
+
+  it("handover done on the Tenure Completed form → completion letter path, no Letter Head", async () => {
+    tenureFind.mockResolvedValue({ handoverDone: true, handoverDate: "2026-12-01" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "my project is handed over" });
+    expect(requestLetterhead).not.toHaveBeenCalled();
+    expect(lastSaid()).toContain("handover is done");
+  });
+});
+
+describe("completion with TICKET_COMPLETION: EMS releases the Completion Certificate after the handover (D6)", () => {
+  const PDF = Buffer.from("%PDF-1.7 cert");
+  const ok = { result: "ok", filename: "Completion Certificate - Ravi Kumar.pdf", pdf: PDF, reissued: false };
+  const sent = (i: number) => send.mock.calls[i]![0] as { content: string; files?: { attachment: Buffer; name: string }[] };
+  const lines = () => approvalsSend.mock.calls.map((c) => (c[0] as { content: string }).content).join("\n");
+  beforeEach(() => { process.env.TICKET_COMPLETION = "true"; });
+
+  it("switch off → EMS not asked for the certificate", async () => {
+    delete process.env.TICKET_COMPLETION;
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "need it for college" });
+    expect(requestCompletion).not.toHaveBeenCalled();
+    expect(lastSaid()).toContain("handed over your project");
+  });
+
+  it("released → PDF attached at once, nobody pinged, done; asked before the Tenure Completed form", async () => {
+    requestCompletion.mockResolvedValue(ok);
+    tenureFind.mockClear();
+    tenureFind.mockResolvedValue({ handoverDone: true, handoverDate: "2026-12-01" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "my project is handed over" });
+    expect(requestCompletion).toHaveBeenCalledWith({ discordId: "u1", ticketRef: "7", reply: "" });
+    const m = sent(0);
+    expect(m.content).toContain("**Internship Completion Certificate**");
+    expect(m.files).toEqual([{ attachment: PDF, name: "Completion Certificate - Ravi Kumar.pdf" }]);
+    expect(m.content).not.toContain("<@&");
+    expect(approvalsSend).not.toHaveBeenCalled();
+    expect(tenureFind).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ kind: "completion", step: "done", certSent: true });
+  });
+
+  it("submission Incomplete → told about the 1-week extension and its date; nobody pinged", async () => {
+    requestCompletion.mockResolvedValue({ result: "extension", projects: ["Op Sour"], until: "2026-12-20", message: "m" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "handover done, please send" });
+    expect(lastSaid()).toContain("1-week extension");
+    expect(lastSaid()).toContain("2026-12-20");
+    expect(lastSaid()).not.toContain("<@&");
+    expect(state()).toMatchObject({ step: "done" });
+  });
+
+  it("present but submission not marked (extension on) → the Manager is asked to mark it", async () => {
+    requestCompletion.mockResolvedValue({ result: "pending_mark", projects: ["Op Sour"], message: "m" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "handover done, please send" });
+    expect(lastSaid()).toContain("still has to mark your project submission");
+    expect(lastSaid()).toContain("<@&r-mgr>");
+    expect(state()).toMatchObject({ step: "done" });
+  });
+
+  it("refused after the extension → told so, the Manager informed", async () => {
+    requestCompletion.mockResolvedValue({ result: "not_eligible", refused: true, projects: ["Op Sour"], message: "m" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "handover done, please send" });
+    expect(lastSaid()).toContain("decided not to give");
+    expect(lastSaid()).toContain("<@&r-mgr>");
+    expect(state()).toMatchObject({ step: "done" });
+  });
+
+  it("project complete, not marked present → not eligible, passed to the Manager and HR", async () => {
+    requestCompletion.mockResolvedValue({ result: "not_eligible", projects: ["Op Sour"], message: "m" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "handover done, please send" });
+    expect(lastSaid()).toContain("not eligible");
+    expect(lastSaid()).toContain("**Op Sour**");
+    expect(lastSaid()).toContain("<@&r-mgr> <@&r-hr>");
+    expect(lines()).toContain("not marked present in the Final Handover Meeting");
+    expect(requestLetterhead).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ step: "hr" });
+  });
+
+  it("no Complete project → the Letter Head path, unchanged", async () => {
+    process.env.TICKET_LETTERHEAD = "true";
+    requestLetterhead.mockResolvedValue({ result: "ok", filename: "Letter Head - Ravi Kumar.pdf", pdf: Buffer.from("%PDF-1.3"), values: {} });
+    await startTicketAuto(guild, 7, { subject: "Internship certificate", details: "need a letter for my college" });
+    expect(requestCompletion).toHaveBeenCalledTimes(1);
+    expect(sent(0).content).toContain("here is your **Letter Head**");
+    expect(state()).toMatchObject({ step: "asked", letterSent: true });
+  });
+
+  it("EMS down → goes on as before (Letter Head switch off: the EMS page answer)", async () => {
+    requestCompletion.mockResolvedValue({ result: "unavailable", message: "EMS could not be reached (timeout)" });
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "need it for college" });
+    expect(lastSaid()).toContain("handed over your project");
+    expect(state().step).toBe("asked");
+  });
+
+  it("gender unknown → asks; the reply goes back to EMS; then the PDF", async () => {
+    requestCompletion.mockResolvedValueOnce({ result: "needs", missing: ["gender"], domains: [] }).mockResolvedValueOnce(ok);
+    await startTicketAuto(guild, 7, { subject: "Completion certificate", details: "my project handover is done, please send my completion certificate" });
+    expect(lastSaid()).toContain("Completion Certificate** has been released");
+    expect(lastSaid()).toContain("**He**, **She** or **They**");
+    expect(state().step).toBe("cert_details");
+    await onTicketChannelMessage({ guild, channelId: "c1", channel: { name: "ticket-7" }, author: { id: "u1", bot: false }, content: "She", member: null } as never);
+    expect(requestCompletion).toHaveBeenLastCalledWith({ discordId: "u1", ticketRef: "7", reply: "She" });
+    expect(sent(send.mock.calls.length - 1).files?.[0]?.name).toBe("Completion Certificate - Ravi Kumar.pdf");
+    expect(state()).toMatchObject({ step: "done", certSent: true });
+  });
+
+  it("asks once more, then HR", async () => {
+    requestCompletion.mockResolvedValue({ result: "needs", missing: ["domain"], domains: ["VAPT"] });
+    await startTicketAuto(guild, 7, { subject: "Completion certificate", details: "my project handover is done, please send my completion certificate" });
+    await handleTicketReply(guild, 7, "web stuff");
+    expect(lastSaid()).toContain("I still need");
+    expect(state().step).toBe("cert_again");
+    await handleTicketReply(guild, 7, "security");
+    expect(requestCompletion).toHaveBeenLastCalledWith({ discordId: "u1", ticketRef: "7", reply: "web stuff\nsecurity" });
+    expect(lastSaid()).toContain("passed your request to HR");
+    expect(lines()).toContain("details still missing (domain)");
+    expect(state().step).toBe("hr");
+  });
+
+  it("CIN pool empty → HR with the reason", async () => {
+    requestCompletion.mockResolvedValue({ result: "no_cin", message: "no CINs are left in the EMS pool (the Super Admin must add more)" });
+    await startTicketAuto(guild, 7, { subject: "Completion certificate", details: "my project handover is done, please send my completion certificate" });
+    expect(lastSaid()).toContain("passed your request to HR");
+    expect(lines()).toContain("no CINs are left");
+    expect(state().step).toBe("hr");
+  });
+
+  it("refund in the same ticket → Manager and HR pinged with the certificate", async () => {
+    requestCompletion.mockResolvedValue(ok);
+    await startTicketAuto(guild, 7, { subject: "Completion certificate and deposit refund", details: "I need my completion certificate and my security deposit refund" });
+    const m = sent(0);
+    expect(m.files).toHaveLength(1);
+    expect(m.content).toContain("deposit refund question has been passed");
+    expect(m.content).toContain("<@&r-mgr> <@&r-hr>");
+  });
+
+  it("post fails → HR told it is in EMS Logs, not marked sent", async () => {
+    requestCompletion.mockResolvedValue(ok);
+    send.mockRejectedValueOnce(new Error("Missing Permissions"));
+    await startTicketAuto(guild, 7, { subject: "Completion certificate", details: "my project handover is done, please send my completion certificate" });
+    expect(lines()).toContain("Completion Certificate was made in EMS");
+    expect(state()).toMatchObject({ step: "hr" });
+    expect(state().certSent).toBeUndefined();
+  });
+
+  it("'yes, handed over' later → EMS asked again; released now → PDF instead of the Manager", async () => {
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "need it for college" });
+    expect(state().step).toBe("asked");
+    requestCompletion.mockResolvedValue(ok);
+    await handleTicketReply(guild, 7, "yes");
+    expect(requestCompletion).toHaveBeenCalledTimes(2);
+    expect(sent(send.mock.calls.length - 1).files).toHaveLength(1);
+    expect(said().join("\n")).not.toContain("passed your completion letter request to the Manager");
+  });
+
+  it("'yes, handed over' and still not complete in EMS → Manager, as before", async () => {
+    await startTicketAuto(guild, 7, { subject: "Internship completion certificate", details: "need it for college" });
+    await handleTicketReply(guild, 7, "yes");
+    expect(lastSaid()).toContain("passed your completion letter request to the Manager");
+    expect(state()).toMatchObject({ step: "done" });
   });
 });

@@ -1,6 +1,7 @@
 import { Events } from "discord.js";
 import { setBotClient } from "./core/botClient.js";
 import { startWarningSweep, stopWarningSweep, warningAckHandler } from "./services/warnings.js";
+import { noticeAckHandler } from "./services/warningDelivery.js";
 import { ensureHoursPanels, hoursButtonHandler, hoursCommand } from "./services/voiceSummary.js";
 import { syncGuildCommands } from "./services/commandSync.js";
 import { startHoursDigest, stopHoursDigest } from "./services/hoursDigest.js";
@@ -103,6 +104,7 @@ async function main() {
   registry.registerHandler(meetingPeopleSelectHandler);
   registry.registerHandler(scheduleModalHandler);
   registry.registerHandler(warningAckHandler);
+  registry.registerHandler(noticeAckHandler);
   registry.registerHandler(hoursButtonHandler);
   registry.registerCommand(hoursCommand);
 

@@ -52,7 +52,8 @@ describe("classifyTicket", () => {
   });
   it("everything else stays with staff, sensitive matters and quitting always", () => {
     expect(t("GitHub repo link").kind).toBeNull();
-    expect(t("teammates not responding").kind).toBeNull();
+    // Team Lead reports are their own kind (flowchart 2026-12-13); with TEAM_REPORTS_AUTO off ticketAuto leaves them with staff.
+    expect(t("teammates not responding").kind).toBe("inactive");
     expect(t("sick leave").kind).toBeNull();
     expect(t("Request to quit the Internship").kind).toBeNull();
     expect(t("Certificate", "my TL was abusive to me").kind).toBeNull();

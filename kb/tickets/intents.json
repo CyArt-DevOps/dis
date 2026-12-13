@@ -17,7 +17,10 @@
         "need a certificate in the middle of the project for college",
         "internship letter for my college",
         "Handover done, please send my completion certificate",
-        "I have handed over my project, when will I get my certificate and LOR?"
+        "I have handed over my project, when will I get my certificate and LOR?",
+        "bonafide certificate from the company for my college",
+        "ongoing internship letter for my college",
+        "I need a letter on the company letterhead while still working on my project"
       ]
     },
     {
@@ -69,7 +72,7 @@
     {
       "id": "inactive_member",
       "label": "Inactive or non-working team member (Team Lead / Pod Rep report)",
-      "action": "From a Team Lead or Pod Rep: send the member a formal warning by email and Discord; no acknowledgement means termination.",
+      "action": "From a Team Lead or Pod Rep: confirm each member (full name, Discord profile ID, email), then send the formal warning (Discord DM, thread, email); acknowledged = one chance, reported again or no acknowledgement in 24 h = termination.",
       "examples": [
         "teammates not responding",
         "team members are inactive",

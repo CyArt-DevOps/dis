@@ -9,7 +9,7 @@ import { FAVICON_PNG_B64, LOGO_PNG_B64 } from "./brand.js";
  */
 
 const UPDATED = "19 October 2026";
-const CONTACT = "inquiry@cyart.io";
+const CONTACT = "query@cyart.io";
 
 function page(title: string, body: string): string {
   return `<!doctype html>

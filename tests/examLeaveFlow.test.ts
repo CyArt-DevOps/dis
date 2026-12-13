@@ -114,3 +114,14 @@ describe("kind declines", () => {
     expect(d.message).toMatch(/from 1 Jan 2027/);
   });
 });
+
+describe("strict official proof (flowchart 2026-12-13: letterhead / signature mandatory)", () => {
+  it("strict: letterhead, institution name or signature count; a portal screenshot or an email alone does not", () => {
+    expect(officialProof(ocr("Exam Time Table\n15/12/2026 Machine Learning\nSd/-\nRegistrar"), { strict: true })).toBe("signature");
+    expect(officialProof(ocr("Gautam Buddha University\nExam Time Table\n15/12/2026 Machine Learning"), { strict: true })).toBe("letterhead");
+    expect(officialProof(ocr("1:56\nVTOP\nExam Schedule\n15-12-2026 CSE3001"), { strict: true })).toBeNull();
+    expect(officialProof(ocr("From: Exam Office\nTo: students\nSubject: Schedule\n15/12/2026 Machine Learning"), { strict: true })).toBeNull();
+    // off (default): unchanged
+    expect(officialProof(ocr("1:56\nVTOP\nExam Schedule\n15-12-2026 CSE3001"))).toBe("portal");
+  });
+});
