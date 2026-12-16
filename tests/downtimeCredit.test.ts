@@ -52,6 +52,35 @@ describe("computeCredits", () => {
 });
 
 describe("applyWindow", () => {
+  it("serializes concurrent calls for the same window and survives a failure", async () => {
+    db.downtimeWindow.findUnique.mockResolvedValue({ id: 7, guildId: "g1", startAt: new Date(W.start), endAt: new Date(W.end), deleted: false });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let txCalls = 0;
+    db.$transaction.mockImplementation(async (fn: (tx: typeof db) => unknown) => {
+      txCalls++;
+      if (txCalls === 1) { await fn(db); await gate; return; }
+      return fn(db);
+    });
+    const a = applyWindow(7);
+    const b = applyWindow(7);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(db.downtimeCredit.deleteMany).toHaveBeenCalledTimes(1); // second has not started
+    expect(db.downtimeWindow.findUnique).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([a, b]);
+    expect(db.downtimeCredit.deleteMany).toHaveBeenCalledTimes(2);
+
+    // an error in one call does not poison the next
+    db.$transaction.mockReset();
+    db.$transaction.mockRejectedValueOnce(new Error("boom")).mockImplementation(async (fn: (tx: typeof db) => unknown) => fn(db));
+    const c = applyWindow(7);
+    const d = applyWindow(7);
+    await expect(c).rejects.toThrow("boom");
+    await expect(d).resolves.toEqual({ interns: 2, seconds: 77 * 60 + 47 * 60 });
+  });
+
   it("removes old ledger, writes the new one, adds it to Attendance — set-based", async () => {
     db.downtimeWindow.findUnique.mockResolvedValue({ id: 7, guildId: "g1", startAt: new Date(W.start), endAt: new Date(W.end), deleted: false });
     const out = await applyWindow(7);

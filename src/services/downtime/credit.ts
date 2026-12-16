@@ -62,8 +62,23 @@ async function subtractLedger(tx: Tx, windowId: number): Promise<void> {
   await tx.downtimeCredit.deleteMany({ where: { windowId } });
 }
 
-/** Recompute one window's credit from scratch. Idempotent. */
-export async function applyWindow(id: number): Promise<{ interns: number; seconds: number }> {
+const chains = new Map<number, Promise<unknown>>();
+
+/**
+ * Recompute one window's credit from scratch. Idempotent. Calls for the same
+ * window run one after another (the detector and the HR dashboard share this
+ * process); a failure does not block the next call.
+ */
+export function applyWindow(id: number): Promise<{ interns: number; seconds: number }> {
+  const prev = chains.get(id) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(() => applyWindowNow(id));
+  chains.set(id, run);
+  const clean = () => { if (chains.get(id) === run) chains.delete(id); };
+  run.then(clean, clean);
+  return run;
+}
+
+async function applyWindowNow(id: number): Promise<{ interns: number; seconds: number }> {
   const w = await prisma.downtimeWindow.findUnique({ where: { id } });
   if (!w) return { interns: 0, seconds: 0 };
   const rows = !w.deleted && w.endAt ? await computeCredits(w.guildId, { start: w.startAt.getTime(), end: w.endAt.getTime() }) : [];
