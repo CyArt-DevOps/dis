@@ -4,13 +4,13 @@
  *   node dist/tools/downtimeBackfill.js           dry run: per-window and per-intern totals, CSV in data/backups/
  *   node dist/tools/downtimeBackfill.js --apply   stores the windows (source "backfill") and adds the credit
  *
- * DB only (no Discord login). Safe to re-run with --apply: a window with the same start that already exists is re-applied, not duplicated.
+ * DB only (no Discord login). Safe to re-run with --apply: a live window that overlaps one of these (any source) is re-applied, not duplicated.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { env } from "../config/env.js";
 import { prisma } from "../core/db.js";
-import { applyWindow, computeCredits, recordWindow } from "../services/downtime/credit.js";
+import { applyWindow, computeCredits, findOverlappingWindow, recordWindow } from "../services/downtime/credit.js";
 
 const WINDOWS: { start: string; end: string; note: string }[] = [
   { start: "2026-12-15T05:04:54Z", end: "2026-12-15T05:20:02Z", note: "Wi-Fi down 10:34–10:50 IST (before work hours)" },
@@ -32,7 +32,8 @@ async function main() {
     console.log(`${w.note}: ${rows.length} interns, ${(total / 3600).toFixed(1)} h total`);
     for (const r of rows) perIntern.set(r.userId, (perIntern.get(r.userId) ?? 0) + r.seconds);
     if (apply) {
-      const existing = await prisma.downtimeWindow.findFirst({ where: { guildId, source: "backfill", startAt: new Date(span.start), deleted: false } });
+      // Any live window that overlaps (whatever its source) is re-applied, never doubled.
+      const existing = await findOverlappingWindow(guildId, span);
       if (existing) await applyWindow(existing.id);
       else await recordWindow(guildId, span, "backfill", w.note, "backfill 2026-12-16");
     }

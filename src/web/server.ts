@@ -310,8 +310,18 @@ app.post("/api/backups/download", jsonBody, sameOrigin, requireHr, (req, res) =>
 // ----- Downtime credit (spec 2026-12-16): changes interns' hours, so HR token only.
 app.post("/api/downtime/list", jsonBody, sameOrigin, requireHr, action((req) => listWindows(guildOf(req))));
 app.post("/api/downtime/detail", jsonBody, sameOrigin, requireHr, action((req) => windowDetail(guildOf(req), Number((req.body as { id?: unknown })?.id))));
-app.post("/api/downtime/save", jsonBody, sameOrigin, requireHr, action((req) => saveWindow(guildOf(req), (req.body ?? {}) as Record<string, unknown>, hrName(req))));
-app.post("/api/downtime/delete", jsonBody, sameOrigin, requireHr, action((req) => deleteWindow(guildOf(req), Number((req.body as { id?: unknown })?.id), hrName(req))));
+app.post("/api/downtime/save", jsonBody, sameOrigin, requireHr, action(async (req) => {
+  const out = await saveWindow(guildOf(req), (req.body ?? {}) as Record<string, unknown>, hrName(req));
+  clearCalendarCache();
+  clearInsightsCache();
+  return out;
+}));
+app.post("/api/downtime/delete", jsonBody, sameOrigin, requireHr, action(async (req) => {
+  const out = await deleteWindow(guildOf(req), Number((req.body as { id?: unknown })?.id), hrName(req));
+  clearCalendarCache();
+  clearInsightsCache();
+  return out;
+}));
 
 // ----- Public holidays
 app.get("/api/holidays", async (req, res) => {
