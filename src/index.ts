@@ -1,4 +1,6 @@
-import { Events } from "discord.js";
+import { resolve } from "node:path";
+import { Events, Status } from "discord.js";
+import { DowntimeDetector } from "./services/downtime/detector.js";
 import { setBotClient } from "./core/botClient.js";
 import { startWarningSweep, stopWarningSweep, warningAckHandler } from "./services/warnings.js";
 import { noticeAckHandler } from "./services/warningDelivery.js";
@@ -89,6 +91,11 @@ async function applyMigrations(): Promise<void> {
 }
 
 async function main() {
+  // Downtime credit (spec 2026-12-16): measure the gap since the last heartbeat
+  // before anything slow runs, so boot time counts as downtime too.
+  const downtime = new DowntimeDetector(env.DISCORD_GUILD_ID, resolve("data/heartbeat.json"));
+  downtime.onBoot(new Date());
+  let downtimeTimer: NodeJS.Timeout | null = null;
   await applyMigrations();
   await connectDb();
   registerAllCommands();
@@ -171,6 +178,16 @@ async function main() {
     });
     startTicketArchiveSweep(client);
     startScheduledMessages(client);
+    // Downtime: gateway drops of 3+ min become credit windows (saved once the DB answers).
+    client.on(Events.ShardDisconnect, () => downtime.markDown(new Date()));
+    client.on(Events.ShardReconnecting, () => downtime.markDown(new Date()));
+    client.on(Events.ShardResume, () => downtime.markUp(new Date()));
+    client.on(Events.ShardReady, () => downtime.markUp(new Date()));
+    void downtime.flush();
+    downtimeTimer = setInterval(() => {
+      void downtime.tick(new Date(), client.ws.status === Status.Ready).catch((err) => logger.warn({ err }, "Downtime tick failed"));
+    }, 60_000);
+    downtimeTimer.unref();
     void startDashboard();
     // EMS access announcement with the Tenure Completed button (posted once, edited when its text changes).
     void ensureTenureAnnouncement(client).catch((err) => logger.warn({ err }, "Tenure announcement failed"));
@@ -196,6 +213,8 @@ async function main() {
         stopScheduledMessages();
         stopAttendanceSweep();
         stopDashboard();
+        if (downtimeTimer) clearInterval(downtimeTimer);
+        downtime.onShutdown(new Date());
       },
       closeSessions: closeAllOpenSessions,
       disconnect: disconnectDb,
