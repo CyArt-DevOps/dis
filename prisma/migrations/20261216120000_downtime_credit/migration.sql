@@ -28,5 +28,3 @@ CREATE TABLE `DowntimeCredit` (
     INDEX `DowntimeCredit_guildId_day_idx`(`guildId`, `day`),
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-ALTER TABLE `DowntimeCredit` ADD CONSTRAINT `DowntimeCredit_windowId_fkey` FOREIGN KEY (`windowId`) REFERENCES `DowntimeWindow`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
