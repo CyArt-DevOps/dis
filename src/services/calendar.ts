@@ -44,6 +44,8 @@ export interface CalendarDay {
   halfDay?: { start: string; end: string };
   requiredSeconds?: number;
   loginBy?: string;
+  /** Seconds the join cutoff moved later that day because of an outage (spec 2026-12-16). Absent when 0. */
+  loginExtraSec?: number;
 }
 
 /** The hours target and join cutoff that apply to this calendar day. */
@@ -272,9 +274,11 @@ export async function buildCalendars(
       else if (status === "missing") totals.missing++;
       else if (status === "leave") totals.leave++;
 
+      const loginExtraSec = extend.get(day);
+      const extra = loginExtraSec ? { loginExtraSec } : {};
       return rules
-        ? { day, status, seconds, firstJoinAt, onTime, halfDay: half, requiredSeconds: rules.requiredSeconds, loginBy: rules.loginBy }
-        : { day, status, seconds, firstJoinAt, onTime };
+        ? { day, status, seconds, firstJoinAt, onTime, halfDay: half, requiredSeconds: rules.requiredSeconds, loginBy: rules.loginBy, ...extra }
+        : { day, status, seconds, firstJoinAt, onTime, ...extra };
     });
 
     return {

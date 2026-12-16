@@ -17,6 +17,7 @@ import { logger } from "../core/logger.js";
 import { shiftDayKey, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 import { holidayMap, isWorkingDay } from "./holidays.js";
 import { pendingOpenSeconds } from "./attendance.js";
+import { loginExtensions } from "./downtime/credit.js";
 import type { InteractionHandler, SlashCommand } from "../core/registry.js";
 
 /**
@@ -96,7 +97,7 @@ export async function hoursEmbed(
   const p = org.attendancePolicy;
   const today = tzDateKey(new Date());
   const required = Math.round(p.minHours * 3600);
-  const [row, first, holidays, pending, live] = await Promise.all([
+  const [row, first, holidays, pending, live, extend] = await Promise.all([
     prisma.attendance.findFirst({ where: { guildId, userId, day: today }, select: { seconds: true } }),
     prisma.voiceSession.findFirst({
       where: {
@@ -111,11 +112,14 @@ export async function hoursEmbed(
     holidayMap(guildId),
     pendingOpenSeconds(guildId, userId),
     prisma.voiceSession.findFirst({ where: { guildId, userId, leftAt: null }, select: { id: true } }),
+    loginExtensions(guildId, [today]),
   ]);
   const served = (row?.seconds ?? 0) + (pending.get(userId)?.get(today) ?? 0);
   const firstJoin = first ? (first.joinedAt < tzDayStartUtc(today) ? tzDayStartUtc(today) : first.joinedAt) : null;
   const working = isWorkingDay(today, holidays);
-  const cutoff = localTimeOn(today, p.loginBy);
+  // An outage before the cutoff moves it later by the outage time.
+  const cutoff = new Date(localTimeOn(today, p.loginBy).getTime() + (extend.get(today) ?? 0) * 1000);
+  const cutoffText = extend.get(today) ? clock(today, cutoff) : p.loginBy;
   const windowEnd = localTimeOn(today, p.windowEnd);
   const lateBy = firstJoin && firstJoin > cutoff ? Math.round((firstJoin.getTime() - cutoff.getTime()) / 60_000) : 0;
 
@@ -129,7 +133,7 @@ export async function hoursEmbed(
     verdict = lateBy ? `✅ Daily ${p.minHours}h target met, but your first join was **${lateBy} min late**.` : `✅ Daily ${p.minHours}h target met. Thank you!`;
     color = lateBy ? 0xfbbf24 : 0x34d399;
   } else if (!firstJoin) {
-    verdict = `You haven't joined voice today. Join by **${p.loginBy}** and serve **${p.minHours}h** before ${p.windowEnd}.`;
+    verdict = `You haven't joined voice today. Join by **${cutoffText}** and serve **${p.minHours}h** before ${p.windowEnd}.`;
     color = new Date() < cutoff ? 0x71717a : 0xfb7185;
   } else if (new Date() < windowEnd) {
     verdict = `⏳ **${hm(required - served)}** still to go today. ${live ? "Stay connected" : `Rejoin before ${p.windowEnd}`} to complete ${p.minHours}h.`;
@@ -148,7 +152,7 @@ export async function hoursEmbed(
         `You have served **${hm(served)}** today${working ? ` of **${hm(required)}**` : ""}.`,
         working ? `\`${bar(served / required)}\` ${Math.min(100, Math.round((served / required) * 100))}%` : null,
         firstJoin
-          ? `First join: **${clock(today, firstJoin)}**${working ? (lateBy ? ` (late by ${lateBy} min, cutoff ${p.loginBy})` : " (on time)") : ""}`
+          ? `First join: **${clock(today, firstJoin)}**${working ? (lateBy ? ` (late by ${lateBy} min, cutoff ${cutoffText})` : " (on time)") : ""}`
           : null,
         "",
         verdict,
