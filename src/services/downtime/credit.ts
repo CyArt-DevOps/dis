@@ -192,7 +192,12 @@ export async function listWindows(guildId: string) {
   });
 }
 
+function checkId(id: unknown): asserts id is number {
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) throw new DowntimeInputError("A window id is required.");
+}
+
 export async function windowDetail(guildId: string, id: number) {
+  checkId(id);
   const rows = await prisma.downtimeCredit.findMany({ where: { guildId, windowId: id }, orderBy: [{ day: "asc" }, { seconds: "desc" }] });
   const names = await prisma.member.findMany({ where: { guildId, id: { in: [...new Set(rows.map((r) => r.userId))] } }, select: { id: true, fullName: true, tag: true, project: true } });
   const by = new Map(names.map((n) => [n.id, n]));
@@ -205,6 +210,7 @@ export async function saveWindow(guildId: string, body: { id?: unknown; start?: 
   let id: number;
   if (body.id !== undefined && body.id !== null) {
     id = Number(body.id);
+    checkId(id);
     const w = await prisma.downtimeWindow.findUnique({ where: { id } });
     if (!w || w.guildId !== guildId || w.deleted) throw new DowntimeInputError("That window no longer exists.");
     await prisma.downtimeWindow.update({ where: { id }, data: { startAt: new Date(span.start), endAt: new Date(span.end), note, updatedBy: hr } });
@@ -217,6 +223,7 @@ export async function saveWindow(guildId: string, body: { id?: unknown; start?: 
 }
 
 export async function deleteWindow(guildId: string, id: number, hr: string) {
+  checkId(id);
   const w = await prisma.downtimeWindow.findUnique({ where: { id } });
   if (!w || w.guildId !== guildId) throw new DowntimeInputError("That window no longer exists.");
   await prisma.downtimeWindow.update({ where: { id }, data: { deleted: true, updatedBy: hr } });

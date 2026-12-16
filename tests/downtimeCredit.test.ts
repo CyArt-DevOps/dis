@@ -14,7 +14,7 @@ const db = {
 };
 vi.mock("../src/core/db.js", () => ({ prisma: db }));
 
-const { computeCredits, applyWindow, recordWindow, loginExtensions, validateWindowInput, DowntimeInputError } =
+const { computeCredits, applyWindow, recordWindow, loginExtensions, validateWindowInput, windowDetail, deleteWindow, DowntimeInputError } =
   await import("../src/services/downtime/credit.js");
 
 const W = { start: new Date("2026-12-15T07:22:55Z").getTime(), end: new Date("2026-12-15T08:39:55Z").getTime() }; // 77 min, Tue
@@ -138,5 +138,14 @@ describe("validateWindowInput", () => {
     expect(() => validateWindowInput("2026-12-01T10:00:00Z", "2026-12-09T10:00:00Z")).toThrow(DowntimeInputError);
     expect(() => validateWindowInput("2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z")).toThrow(DowntimeInputError);
     expect(validateWindowInput("2026-12-15T07:22:55Z", "2026-12-15T08:39:55Z")).toEqual(W);
+  });
+});
+
+describe("window id validation", () => {
+  it.each([NaN, 0, -3, 1.5])("windowDetail and deleteWindow reject id %s with DowntimeInputError", async (id) => {
+    await expect(windowDetail("g1", id)).rejects.toBeInstanceOf(DowntimeInputError);
+    await expect(deleteWindow("g1", id, "hr")).rejects.toBeInstanceOf(DowntimeInputError);
+    expect(db.downtimeWindow.findUnique).not.toHaveBeenCalled();
+    expect(db.downtimeCredit.findMany).not.toHaveBeenCalled();
   });
 });
