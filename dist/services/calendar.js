@@ -2,6 +2,7 @@ import { prisma } from "../core/db.js";
 import { org, activeProjects } from "../config/loader.js";
 import { shiftDayKey, splitByTzDay, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 import { holidayMap } from "./holidays.js";
+import { creditedDays, loginExtensions } from "./downtime/credit.js";
 import { halfDayRules, halfWindowOf } from "../lib/halfDay.js";
 /** The hours target and join cutoff that apply to this calendar day. */
 export function dayTargets(d) {
@@ -162,7 +163,12 @@ export async function buildCalendars(guildId, scope, from, to) {
         }
     }
     const workday = new Map(days.map((d) => [d, p.workdays.includes(isoWeekday(d))]));
-    const cutoffs = new Map(days.map((d) => [d, localTimeOn(d, p.loginBy)]));
+    // Outage days move the join cutoff later (spec 2026-12-16), also on half-day leave.
+    const extend = await loginExtensions(guildId, days);
+    // Interns with downtime credit on a day count as present that day even without a join.
+    const credited = days.length ? await creditedDays(guildId, ids, [...days].sort()[0], [...days].sort()[days.length - 1]) : new Set();
+    const later = (d, t) => new Date(t.getTime() + (extend.get(d) ?? 0) * 1000);
+    const cutoffs = new Map(days.map((d) => [d, later(d, localTimeOn(d, p.loginBy))]));
     const firstDataDay = new Map();
     for (const g of firstData)
         if (g._min.day)
@@ -186,7 +192,7 @@ export async function buildCalendars(guildId, scope, from, to) {
             const firstJoinAt = firstJoinBy.get(k) ?? null;
             const half = onLeave.has(k) ? undefined : halfOn.get(k);
             const rules = half ? halfDayRules(p, half) : null;
-            const cutoff = rules ? localTimeOn(day, rules.loginBy) : cutoffs.get(day);
+            const cutoff = rules ? later(day, localTimeOn(day, rules.loginBy)) : cutoffs.get(day);
             const required = rules ? rules.requiredSeconds : requiredSeconds;
             const onTime = firstJoinAt !== null && firstJoinAt <= cutoff;
             let status;
@@ -203,7 +209,7 @@ export async function buildCalendars(guildId, scope, from, to) {
             else if (!workday.get(day))
                 status = "off";
             else if (firstJoinAt === null)
-                status = "missing";
+                status = credited.has(k) && seconds > 0 ? "partial" : "missing";
             else if (onTime && seconds >= required)
                 status = "good";
             else
@@ -216,9 +222,11 @@ export async function buildCalendars(guildId, scope, from, to) {
                 totals.missing++;
             else if (status === "leave")
                 totals.leave++;
+            const loginExtraSec = extend.get(day);
+            const extra = loginExtraSec ? { loginExtraSec } : {};
             return rules
-                ? { day, status, seconds, firstJoinAt, onTime, halfDay: half, requiredSeconds: rules.requiredSeconds, loginBy: rules.loginBy }
-                : { day, status, seconds, firstJoinAt, onTime };
+                ? { day, status, seconds, firstJoinAt, onTime, halfDay: half, requiredSeconds: rules.requiredSeconds, loginBy: rules.loginBy, ...extra }
+                : { day, status, seconds, firstJoinAt, onTime, ...extra };
         });
         return {
             userId: m.id,

@@ -14,6 +14,7 @@ import { clearCalendarCache } from "../services/calendar.js";
 import { buildMemberReport, reportPeriod, trackedFromOf } from "../services/reportPdf.js";
 import { listTenure } from "../services/tenure.js";
 import { listMessageBackups, resolveMessageBackup } from "../services/messageBackupFiles.js";
+import { DowntimeInputError, deleteWindow, listWindows, saveWindow, windowDetail } from "../services/downtime/credit.js";
 import { HrAuthError, activeHrNames, changeOwnPassword, hrName, requireHr, verifyHr } from "../services/hrUsers.js";
 import { clearInsightsCache } from "../services/insights.js";
 import { prisma } from "../core/db.js";
@@ -211,7 +212,7 @@ function action(fn) {
             res.json((await fn(req)) ?? { ok: true });
         }
         catch (err) {
-            if (err instanceof WarningError || err instanceof HolidayInputError) {
+            if (err instanceof WarningError || err instanceof HolidayInputError || err instanceof DowntimeInputError) {
                 res.status(400).json({ error: err.message });
             }
             else if (err instanceof HrAuthError) {
@@ -254,6 +255,21 @@ app.post("/api/backups/download", jsonBody, sameOrigin, requireHr, (req, res) =>
     res.setHeader("Cache-Control", "no-store");
     res.download(path, file);
 });
+// ----- Downtime credit (spec 2026-12-16): changes interns' hours, so HR token only.
+app.post("/api/downtime/list", jsonBody, sameOrigin, requireHr, action((req) => listWindows(guildOf(req))));
+app.post("/api/downtime/detail", jsonBody, sameOrigin, requireHr, action((req) => windowDetail(guildOf(req), Number(req.body?.id))));
+app.post("/api/downtime/save", jsonBody, sameOrigin, requireHr, action(async (req) => {
+    const out = await saveWindow(guildOf(req), (req.body ?? {}), hrName(req));
+    clearCalendarCache();
+    clearInsightsCache();
+    return out;
+}));
+app.post("/api/downtime/delete", jsonBody, sameOrigin, requireHr, action(async (req) => {
+    const out = await deleteWindow(guildOf(req), Number(req.body?.id), hrName(req));
+    clearCalendarCache();
+    clearInsightsCache();
+    return out;
+}));
 // ----- Public holidays
 app.get("/api/holidays", async (req, res) => {
     res.json(await listHolidays(guildOf(req)));

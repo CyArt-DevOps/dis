@@ -1,5 +1,6 @@
 import { prisma } from "../core/db.js";
 import { holidayMap } from "./holidays.js";
+import { creditedDays, loginExtensions } from "./downtime/credit.js";
 import { org } from "../config/loader.js";
 import { shiftDayKey, splitByTzDay, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 export function defaultRange(guildId, days = 7) {
@@ -161,7 +162,9 @@ export async function complianceForDay(guildId, day) {
     const policy = org.attendancePolicy;
     const dayStart = tzDayStartUtc(day);
     const dayEnd = tzDayStartUtc(shiftDayKey(day, 1));
-    const loginCutoff = localTimeOn(day, policy.loginBy);
+    // An outage before the cutoff moves it later by the outage time.
+    const extend = (await loginExtensions(guildId, [day])).get(day) ?? 0;
+    const loginCutoff = new Date(localTimeOn(day, policy.loginBy).getTime() + extend * 1000);
     const windowEnd = localTimeOn(day, policy.windowEnd);
     const requiredSeconds = Math.round(policy.minHours * 3600);
     const holiday = (await holidayMap(guildId)).get(day) ?? null;
@@ -206,6 +209,8 @@ export async function complianceForDay(guildId, day) {
         }),
     ]);
     const secondsByUser = new Map(attendance.map((a) => [a.userId, a.seconds]));
+    // Downtime credit counts as presence: no join but credit is judged on seconds, not "absent".
+    const credited = await creditedDays(guildId, members.map((m) => m.id), day, day);
     const pending = await pendingByUser(guildId);
     for (const [userId, perDay] of pending) {
         const extra = perDay.get(day);
@@ -240,7 +245,8 @@ export async function complianceForDay(guildId, day) {
         const seconds = secondsByUser.get(m.id) ?? 0;
         const first = firstJoin.get(m.id) ?? null;
         const live = liveUsers.has(m.id);
-        const loginOnTime = first !== null && first <= loginCutoff;
+        const creditOnly = first === null && credited.has(`${m.id}|${day}`) && seconds > 0;
+        const loginOnTime = creditOnly || (first !== null && first <= loginCutoff);
         const metHours = seconds >= requiredSeconds;
         // Mid-day, a shortfall isn't a breach yet — the member is still working.
         // Only call it short once the window has closed and they've disconnected.
@@ -250,7 +256,7 @@ export async function complianceForDay(guildId, day) {
             status = "untracked";
         else if (!workday)
             status = "off-day";
-        else if (first === null)
+        else if (first === null && !creditOnly)
             status = isToday && now <= loginCutoff ? "not-joined-yet" : "absent";
         else if (loginOnTime && metHours)
             status = "compliant";

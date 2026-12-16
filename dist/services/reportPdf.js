@@ -176,7 +176,11 @@ export async function buildMemberReport(guildId, userId, period, preparedBy) {
             seconds: d.seconds,
             firstJoinMin: d.firstJoinAt ? Math.round((d.firstJoinAt.getTime() - tzDayStartUtc(d.day).getTime()) / 60_000) : null,
             onTime: d.onTime,
-            ...(d.halfDay ? { requiredSeconds: d.requiredSeconds, loginByMin: d.loginBy ? hhmmToMin(d.loginBy) : undefined } : {}),
+            ...(d.halfDay ? { requiredSeconds: d.requiredSeconds } : {}),
+            // Half-day cutoff and/or the outage extension (round keeps it consistent with the rounded join minute).
+            ...(d.halfDay || d.loginExtraSec
+                ? { loginByMin: (d.loginBy ? hhmmToMin(d.loginBy) : loginByMin) + Math.round((d.loginExtraSec ?? 0) / 60) }
+                : {}),
         })),
         requiredSeconds: required,
         loginByMin,
@@ -664,7 +668,7 @@ export async function buildMemberReport(guildId, userId, period, preparedBy) {
             if (!d.firstJoin || d.day < period.from || d.day > to)
                 return;
             const min = toMin(d.firstJoin);
-            doc.circle(x0 + i * slot + slot / 2, yOf(min), 2.6).fill(min > toMin(p.loginBy) ? C.absent : C.good);
+            doc.circle(x0 + i * slot + slot / 2, yOf(min), 2.6).fill(min > toMin(p.loginBy) + Math.round((d.loginExtraSec ?? 0) / 60) ? C.absent : C.good);
         });
         doc.y = y0 + ch + 10;
         doc.x = L;

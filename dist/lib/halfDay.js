@@ -59,7 +59,7 @@ export function halfWindowUtc(day, start, end) {
     return { start: localTimeOn(day, start), end: localTimeOn(day, end) };
 }
 /** IST days a leave row lists: its exact approved days, else every day of its range. */
-function coveredDays(row) {
+export function coveredDays(row) {
     const exact = (row.approvedDays ?? "").split(",").filter(Boolean);
     if (exact.length)
         return exact;

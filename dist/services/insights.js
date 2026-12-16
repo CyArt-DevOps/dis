@@ -58,12 +58,14 @@ function dayViolations(d) {
         return [];
     const out = [];
     if (!d.onTime && d.firstJoinAt) {
-        const late = Math.max(0, Math.round((d.firstJoinAt.getTime() - localTimeOn(d.day, loginBy).getTime()) / 60_000));
+        const cutoff = new Date(localTimeOn(d.day, loginBy).getTime() + (d.loginExtraSec ?? 0) * 1000);
+        const late = Math.max(0, Math.round((d.firstJoinAt.getTime() - cutoff.getTime()) / 60_000));
+        const cutoffText = d.loginExtraSec ? `${hhmm(minutesIntoDay(d.day, cutoff))} (moved later after an outage)` : loginBy;
         out.push({
             kind: "late-login",
             severity: late >= 120 ? "high" : late >= 30 ? "medium" : "low",
             day: d.day,
-            detail: `Joined ${hhmm(minutesIntoDay(d.day, d.firstJoinAt))}, ${late} min after the ${loginBy} cutoff${d.halfDay ? ` (half-day leave ${d.halfDay.start}–${d.halfDay.end})` : ""}`,
+            detail: `Joined ${hhmm(minutesIntoDay(d.day, d.firstJoinAt))}, ${late} min after the ${cutoffText} cutoff${d.halfDay ? ` (half-day leave ${d.halfDay.start}–${d.halfDay.end})` : ""}`,
             minutesLate: late,
         });
     }
@@ -581,6 +583,7 @@ export async function memberInsights(guildId, userId, month, from, to) {
             seconds: d.seconds,
             firstJoin: d.firstJoinAt ? hhmm(minutesIntoDay(d.day, d.firstJoinAt)) : null,
             status: d.status,
+            ...(d.loginExtraSec ? { loginExtraSec: d.loginExtraSec } : {}),
         })),
         projectRank,
     };

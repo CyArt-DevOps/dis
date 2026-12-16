@@ -55,13 +55,14 @@ function targetFor(guild, p, m) {
     const general = textChannel(guild, "general", placeNames.projectCategory(p));
     return general ? { channel: general, label: p.name } : null;
 }
-function line(m, requiredDefault, loginByDefault, day) {
+export function line(m, requiredDefault, loginByDefault, day) {
     const d = m.days[0];
     if (d.status === "leave")
         return { order: 4, text: `🟧 **${m.fullName}** · on leave` };
     // Half-day leave: not off for the day; judged on its own target and cutoff.
     const required = d.requiredSeconds ?? requiredDefault;
-    const loginByMin = d.loginBy ? minutesOf(d.loginBy) : loginByDefault;
+    // An outage before the cutoff moves it later (Math.round keeps "on time" monotone with the rounded join minute).
+    const loginByMin = (d.loginBy ? minutesOf(d.loginBy) : loginByDefault) + Math.round((d.loginExtraSec ?? 0) / 60);
     const halfNote = d.halfDay ? `half-day leave ${d.halfDay.start}–${d.halfDay.end}` : null;
     if (d.status === "missing" || (!d.firstJoinAt && d.seconds === 0)) {
         return { order: 5, text: `❌ **${m.fullName}** · 0h 00m (not joined${halfNote ? `, ${halfNote}` : ""})` };
