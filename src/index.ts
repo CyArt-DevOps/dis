@@ -184,6 +184,7 @@ async function main() {
     client.on(Events.ShardReconnecting, () => downtime.markDown(new Date()));
     client.on(Events.ShardResume, () => downtime.markUp(new Date()));
     client.on(Events.ShardReady, () => downtime.markUp(new Date()));
+    downtime.onReady(new Date());
     void downtime.flush();
     downtimeTimer = setInterval(() => {
       void downtime.tick(new Date(), gatewayReady(client.ws.shards.values(), Date.now())).catch((err) => logger.warn({ err }, "Downtime tick failed"));
