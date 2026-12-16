@@ -2,6 +2,7 @@ import { prisma } from "../core/db.js";
 import { org, activeProjects } from "../config/loader.js";
 import { shiftDayKey, splitByTzDay, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 import { holidayMap } from "./holidays.js";
+import { loginExtensions } from "./downtime/credit.js";
 import { halfDayRules, halfWindowOf } from "../lib/halfDay.js";
 
 /**
@@ -222,7 +223,10 @@ export async function buildCalendars(
   }
 
   const workday = new Map(days.map((d) => [d, p.workdays.includes(isoWeekday(d))]));
-  const cutoffs = new Map(days.map((d) => [d, localTimeOn(d, p.loginBy)]));
+  // Outage days move the join cutoff later (spec 2026-12-16), also on half-day leave.
+  const extend = await loginExtensions(guildId, days);
+  const later = (d: string, t: Date) => new Date(t.getTime() + (extend.get(d) ?? 0) * 1000);
+  const cutoffs = new Map(days.map((d) => [d, later(d, localTimeOn(d, p.loginBy))]));
 
   const firstDataDay = new Map<string, string>();
   for (const g of firstData) if (g._min.day) firstDataDay.set(g.userId, g._min.day);
@@ -247,7 +251,7 @@ export async function buildCalendars(
       const firstJoinAt = firstJoinBy.get(k) ?? null;
       const half = onLeave.has(k) ? undefined : halfOn.get(k);
       const rules = half ? halfDayRules(p, half) : null;
-      const cutoff = rules ? localTimeOn(day, rules.loginBy) : cutoffs.get(day)!;
+      const cutoff = rules ? later(day, localTimeOn(day, rules.loginBy)) : cutoffs.get(day)!;
       const required = rules ? rules.requiredSeconds : requiredSeconds;
       const onTime = firstJoinAt !== null && firstJoinAt <= cutoff;
 

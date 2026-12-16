@@ -1,5 +1,6 @@
 import { prisma } from "../core/db.js";
 import { holidayMap } from "./holidays.js";
+import { loginExtensions } from "./downtime/credit.js";
 import { org } from "../config/loader.js";
 import { shiftDayKey, splitByTzDay, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 
@@ -266,7 +267,9 @@ export async function complianceForDay(
   const policy = org.attendancePolicy;
   const dayStart = tzDayStartUtc(day);
   const dayEnd = tzDayStartUtc(shiftDayKey(day, 1));
-  const loginCutoff = localTimeOn(day, policy.loginBy);
+  // An outage before the cutoff moves it later by the outage time.
+  const extend = (await loginExtensions(guildId, [day])).get(day) ?? 0;
+  const loginCutoff = new Date(localTimeOn(day, policy.loginBy).getTime() + extend * 1000);
   const windowEnd = localTimeOn(day, policy.windowEnd);
   const requiredSeconds = Math.round(policy.minHours * 3600);
   const holiday = (await holidayMap(guildId)).get(day) ?? null;

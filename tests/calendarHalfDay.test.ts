@@ -45,6 +45,7 @@ vi.mock("../src/core/db.js", () => ({
     attendance: { findMany: vi.fn(async () => attendance), groupBy: vi.fn(async () => []) },
     voiceSession: { findMany: vi.fn(async () => sessions) },
     leaveRequest: { findMany: vi.fn(async () => leaves) },
+    downtimeWindow: { findMany: vi.fn(async () => []) },
   },
 }));
 
