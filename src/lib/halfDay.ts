@@ -78,7 +78,7 @@ export interface LeaveCoverage extends HalfFields {
 }
 
 /** IST days a leave row lists: its exact approved days, else every day of its range. */
-function coveredDays(row: LeaveCoverage): string[] {
+export function coveredDays(row: LeaveCoverage): string[] {
   const exact = (row.approvedDays ?? "").split(",").filter(Boolean);
   if (exact.length) return exact;
   const out: string[] = [];
