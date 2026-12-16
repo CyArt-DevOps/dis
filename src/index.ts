@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
-import { Events, Status } from "discord.js";
+import { Events } from "discord.js";
+import { gatewayReady } from "./lib/gatewayHealth.js";
 import { DowntimeDetector } from "./services/downtime/detector.js";
 import { setBotClient } from "./core/botClient.js";
 import { startWarningSweep, stopWarningSweep, warningAckHandler } from "./services/warnings.js";
@@ -185,7 +186,7 @@ async function main() {
     client.on(Events.ShardReady, () => downtime.markUp(new Date()));
     void downtime.flush();
     downtimeTimer = setInterval(() => {
-      void downtime.tick(new Date(), client.ws.status === Status.Ready).catch((err) => logger.warn({ err }, "Downtime tick failed"));
+      void downtime.tick(new Date(), gatewayReady(client.ws.shards.values(), Date.now())).catch((err) => logger.warn({ err }, "Downtime tick failed"));
     }, 60_000);
     downtimeTimer.unref();
     void startDashboard();
