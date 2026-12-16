@@ -369,7 +369,13 @@ export interface DailyPoint {
   seconds: number;
   firstJoin: string | null;
   status: string;
+  /** Seconds the join cutoff moved later that day because of an outage. */
+  loginExtraSec?: number;
 }
+
+const clockMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+/** The join cutoff of one day in minutes, moved later by the day's outage time. */
+const cutoffMin = (loginBy: string, d: { loginExtraSec?: number }) => clockMin(loginBy) + Math.round((d.loginExtraSec ?? 0) / 60);
 
 const STATUS_COLOR: Record<string, string> = {
   good: C.good,
@@ -413,7 +419,7 @@ export function DailyHours({
             </span>
             <span>
               first join{" "}
-              <b className={cx("font-medium tabular-nums", h.firstJoin && h.firstJoin > loginBy ? "text-rose-300" : "text-fg")}>
+              <b className={cx("font-medium tabular-nums", h.firstJoin && clockMin(h.firstJoin) > cutoffMin(loginBy, h) ? "text-rose-300" : "text-fg")}>
                 {h.firstJoin ?? "—"}
               </b>
             </span>
@@ -483,7 +489,7 @@ export function JoinTimeline({ days, loginBy }: { days: DailyPoint[]; loginBy: s
         ) : null}
         {pts.map((p) => {
           const m = toMin(p.d.firstJoin!);
-          const late = m > toMin(loginBy);
+          const late = m > cutoffMin(loginBy, p.d);
           return (
             <circle key={p.d.day} cx={x(p.i)} cy={y(m)} r="3.5" fill={late ? C.bad : C.good} vectorEffect="non-scaling-stroke">
               <title>

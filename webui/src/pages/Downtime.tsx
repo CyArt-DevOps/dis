@@ -58,8 +58,12 @@ export function DowntimePage() {
 
   const save = async () => {
     if (!form) return;
-    setBusy(true);
     setError(null);
+    if (!Number.isFinite(new Date(`${form.start}:00+05:30`).getTime()) || !Number.isFinite(new Date(`${form.end}:00+05:30`).getTime())) {
+      setError("Pick a start and end time.");
+      return;
+    }
+    setBusy(true);
     try {
       const out = await hp<{ interns: number; seconds: number }>(
         "/api/downtime/save",
