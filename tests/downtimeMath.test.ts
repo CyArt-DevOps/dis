@@ -87,6 +87,22 @@ describe("loginExtensionSeconds", () => {
   });
 });
 
+describe("loginExtensionSeconds when an outage contains the cutoff", () => {
+  it("gives at least 15 min after the outage ends", () => {
+    // 13:50–14:10 IST contains 14:00; overlap rule = 10 min, but cutoff must be >= 14:25
+    const w = span("2026-12-15T08:20:00Z", "2026-12-15T08:40:00Z");
+    expect(loginExtensionSeconds([w], "2026-12-15", policy)).toBe(25 * 60);
+  });
+  it("keeps the overlap rule when it is already later (Dec 15)", () => {
+    const windows = [span("2026-12-15T06:16:44Z", "2026-12-15T06:20:21Z"), span("2026-12-15T07:22:55Z", "2026-12-15T08:39:55Z")];
+    expect(loginExtensionSeconds(windows, "2026-12-15", policy)).toBe(3 * 60 + 37 + 67 * 60 + 5); // cutoff 15:10:42
+  });
+  it("does nothing special when the outage ends before the cutoff", () => {
+    const w = span("2026-12-15T07:00:00Z", "2026-12-15T07:30:00Z"); // 12:30-13:00 IST
+    expect(loginExtensionSeconds([w], "2026-12-15", policy)).toBe(30 * 60);
+  });
+});
+
 describe("bootGap", () => {
   const now = new Date("2026-12-15T18:57:10Z");
   it("returns the gap when it is at least the minimum", () => {

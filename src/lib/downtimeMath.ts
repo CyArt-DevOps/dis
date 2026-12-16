@@ -96,11 +96,21 @@ export function memberCredit(parts: { day: string; span: Span }[], leaves: Leave
   return out;
 }
 
-/** How far that day's join cutoff moves: outage time inside windowStart..loginBy. */
+/** Least time an intern gets to join after an outage that was still running at the cutoff. */
+export const POST_OUTAGE_GRACE_MS = 15 * 60_000;
+
+/**
+ * How far that day's join cutoff moves: outage time inside windowStart..loginBy,
+ * and when an outage contains the cutoff itself, at least until it ends + 15 min.
+ */
 export function loginExtensionSeconds(windows: Span[], day: string, p: CreditPolicy): number {
-  const join: Span = { start: localTimeOn(day, p.windowStart).getTime(), end: localTimeOn(day, p.loginBy).getTime() };
+  const loginBy = localTimeOn(day, p.loginBy).getTime();
+  const join: Span = { start: localTimeOn(day, p.windowStart).getTime(), end: loginBy };
   const inside = windows.map((w) => intersect(w, join)).filter((s): s is Span => s !== null);
-  return totalSeconds(inside);
+  const overlap = totalSeconds(inside);
+  const containing = windows.filter((w) => w.start < loginBy && w.end > loginBy);
+  const afterEnd = containing.length ? Math.ceil((Math.max(...containing.map((w) => w.end)) + POST_OUTAGE_GRACE_MS - loginBy) / 1000) : 0;
+  return Math.max(overlap, afterEnd);
 }
 
 /** The outage implied by the last heartbeat before this boot, if long enough. */
