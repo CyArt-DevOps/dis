@@ -339,3 +339,36 @@ model TenureCompletion {
 
   @@index([guildId, updatedAt])
 }
+
+/// A period when prod was unreachable for interns (spec 2026-12-16).
+model DowntimeWindow {
+  id        Int       @id @default(autoincrement())
+  guildId   String    @db.VarChar(32)
+  startAt   DateTime
+  endAt     DateTime?
+  // auto-boot | auto-gateway | manual | backfill
+  source    String    @db.VarChar(16)
+  note      String?   @db.Text
+  deleted   Boolean   @default(false)
+  createdBy String?   @db.VarChar(80)
+  updatedBy String?   @db.VarChar(80)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  credits   DowntimeCredit[]
+
+  @@index([guildId, startAt])
+}
+
+/// Seconds one window added to one intern's Attendance on one local day.
+model DowntimeCredit {
+  id       Int            @id @default(autoincrement())
+  windowId Int
+  guildId  String         @db.VarChar(32)
+  userId   String         @db.VarChar(32)
+  day      String         @db.VarChar(10)
+  seconds  Int
+  window   DowntimeWindow @relation(fields: [windowId], references: [id])
+
+  @@unique([windowId, userId, day])
+  @@index([guildId, day])
+}
