@@ -13,6 +13,7 @@ import { WarningsPage } from "./pages/Warnings";
 import { HolidaysPage } from "./pages/Holidays";
 import { TenurePage } from "./pages/Tenure";
 import { BackupsPage } from "./pages/Backups";
+import { DowntimePage } from "./pages/Downtime";
 import { HrBadge, HrPasswordLink, HrProvider } from "./lib/hr";
 
 const ICON: Record<string, ReactNode> = {
@@ -53,6 +54,12 @@ const ICON: Record<string, ReactNode> = {
       <path d="M6 11v5c1.8 1.6 3.8 2.4 6 2.4s4.2-.8 6-2.4v-5M22 9v6" />
     </>
   ),
+  downtime: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2M4 4l16 16" />
+    </>
+  ),
   backups: (
     <>
       <rect x="3" y="4" width="18" height="5" rx="1.5" />
@@ -70,6 +77,7 @@ const TABS = [
   { path: "/holidays", name: "holidays", label: "Holidays" },
   { path: "/tenure", name: "tenure", label: "Tenure Completed" },
   { path: "/backups", name: "backups", label: "Backups" },
+  { path: "/downtime", name: "downtime", label: "Downtime" },
 ] as const;
 
 function Icon({ name }: { name: string }) {
@@ -239,6 +247,7 @@ export default function App() {
           {route.name === "warnings" ? <WarningsPage /> : null}
           {route.name === "tenure" ? <TenurePage /> : null}
           {route.name === "backups" ? <BackupsPage /> : null}
+          {route.name === "downtime" ? <DowntimePage /> : null}
           {route.name === "holidays" ? <HolidaysPage today={config.data?.today ?? new Date().toISOString().slice(0, 10)} /> : null}
         </main>
       </div>
