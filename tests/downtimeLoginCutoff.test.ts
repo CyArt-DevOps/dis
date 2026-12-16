@@ -9,6 +9,7 @@ const db = {
   attendance: { findMany: vi.fn() },
   voiceSession: { findMany: vi.fn(), groupBy: vi.fn() },
   downtimeWindow: { findMany: vi.fn() },
+  downtimeCredit: { findMany: vi.fn() },
 };
 vi.mock("../src/core/db.js", () => ({ prisma: db }));
 
@@ -27,6 +28,7 @@ beforeEach(() => {
     args.where.leftAt === null ? [] : [{ userId: "a", joinedAt: new Date("2026-12-15T09:00:00Z"), leftAt: new Date("2026-12-15T15:00:00Z") }]
   );
   db.voiceSession.groupBy.mockResolvedValue([]);
+  db.downtimeCredit.findMany.mockResolvedValue([]);
 });
 
 describe("login cutoff on an outage day", () => {
@@ -72,5 +74,46 @@ describe("login cutoff in the calendar", () => {
     const again = await buildCalendars("g1", {}, DAY, DAY);
     expect(again.find((c) => c.userId === "a")!.days[0]!.onTime).toBe(false);
     expect(again.find((c) => c.userId === "b")!.days[0]!.onTime).toBe(false);
+  });
+});
+
+describe("a member who never joined but got downtime credit", () => {
+  it("is not absent in the compliance report (judged on seconds)", async () => {
+    db.downtimeWindow.findMany.mockResolvedValue([WINDOW]);
+    db.voiceSession.findMany.mockImplementation(async () => []);
+    db.attendance.findMany.mockResolvedValue([{ userId: "a", seconds: 77 * 60 }]);
+    db.downtimeCredit.findMany.mockResolvedValue([{ userId: "a", day: DAY }]);
+    const r = await complianceForDay("g1", DAY);
+    expect(r.rows[0]!.status).toBe("short-hours");
+    db.downtimeCredit.findMany.mockResolvedValue([]);
+    expect((await complianceForDay("g1", DAY)).rows[0]!.status).toBe("absent");
+    db.attendance.findMany.mockResolvedValue([{ userId: "a", seconds: 6 * 3600 }]);
+    db.downtimeCredit.findMany.mockResolvedValue([{ userId: "a", day: DAY }]);
+    expect((await complianceForDay("g1", DAY)).rows[0]!.status).toBe("compliant");
+  });
+  it("is partial, not missing, in the calendar", async () => {
+    vi.resetModules();
+    vi.doMock("../src/config/loader.js", () => ({
+      org: { timezone: "Asia/Kolkata", attendancePolicy: { windowStart: "11:30", loginBy: "14:00", windowEnd: "17:30", minHours: 5.5, workdays: [1, 2, 3, 4, 5], trackingStartsOn: "2026-06-01" } },
+      activeProjects: () => [],
+    }));
+    db.member.findMany.mockResolvedValue(["a", "b"].map((id) => ({ id, fullName: id, displayName: id, tag: id, batch: null, project: null, module: null, pod: null, joinedAt: new Date("2026-10-01T00:00:00Z") })));
+    db.attendance.findMany.mockResolvedValue([{ userId: "a", day: DAY, seconds: 4000 }]);
+    (db.attendance as Record<string, unknown>).groupBy = vi.fn(async () => []);
+    (db as Record<string, unknown>).leaveRequest = { findMany: vi.fn(async () => []) };
+    db.voiceSession.findMany.mockResolvedValue([]);
+    db.downtimeWindow.findMany.mockResolvedValue([WINDOW]);
+    db.downtimeCredit.findMany.mockResolvedValue([{ userId: "a", day: DAY }]);
+    const { buildCalendars } = await import("../src/services/calendar.js");
+    const cals = await buildCalendars("g1", {}, DAY, DAY);
+    expect(cals.find((c) => c.userId === "a")!.days[0]!.status).toBe("partial");
+    expect(cals.find((c) => c.userId === "b")!.days[0]!.status).toBe("missing");
+  });
+  it("does not break when the credit table cannot be read", async () => {
+    db.downtimeCredit.findMany.mockRejectedValue(new Error("no table"));
+    db.downtimeWindow.findMany.mockResolvedValue([]);
+    db.voiceSession.findMany.mockImplementation(async () => []);
+    db.attendance.findMany.mockResolvedValue([]);
+    expect((await complianceForDay("g1", DAY)).rows[0]!.status).toBe("absent");
   });
 });

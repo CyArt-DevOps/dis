@@ -46,6 +46,7 @@ vi.mock("../src/core/db.js", () => ({
     voiceSession: { findMany: vi.fn(async () => sessions) },
     leaveRequest: { findMany: vi.fn(async () => leaves) },
     downtimeWindow: { findMany: vi.fn(async () => []) },
+    downtimeCredit: { findMany: vi.fn(async () => []) },
   },
 }));
 

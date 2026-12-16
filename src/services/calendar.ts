@@ -2,7 +2,7 @@ import { prisma } from "../core/db.js";
 import { org, activeProjects } from "../config/loader.js";
 import { shiftDayKey, splitByTzDay, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 import { holidayMap } from "./holidays.js";
-import { loginExtensions } from "./downtime/credit.js";
+import { creditedDays, loginExtensions } from "./downtime/credit.js";
 import { halfDayRules, halfWindowOf } from "../lib/halfDay.js";
 
 /**
@@ -227,6 +227,8 @@ export async function buildCalendars(
   const workday = new Map(days.map((d) => [d, p.workdays.includes(isoWeekday(d))]));
   // Outage days move the join cutoff later (spec 2026-12-16), also on half-day leave.
   const extend = await loginExtensions(guildId, days);
+  // Interns with downtime credit on a day count as present that day even without a join.
+  const credited = days.length ? await creditedDays(guildId, ids, [...days].sort()[0]!, [...days].sort()[days.length - 1]!) : new Set<string>();
   const later = (d: string, t: Date) => new Date(t.getTime() + (extend.get(d) ?? 0) * 1000);
   const cutoffs = new Map(days.map((d) => [d, later(d, localTimeOn(d, p.loginBy))]));
 
@@ -265,7 +267,7 @@ export async function buildCalendars(
       else if (holidays.has(day)) status = "holiday";
       else if (onLeave.has(k)) status = "leave";
       else if (!workday.get(day)) status = "off";
-      else if (firstJoinAt === null) status = "missing";
+      else if (firstJoinAt === null) status = credited.has(k) && seconds > 0 ? "partial" : "missing";
       else if (onTime && seconds >= required) status = "good";
       else status = "partial";
 

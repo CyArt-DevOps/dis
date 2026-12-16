@@ -226,6 +226,26 @@ export async function loginExtensions(guildId: string, days: string[]): Promise<
   return out;
 }
 
+/**
+ * "userId|day" for every intern-day that got downtime credit in [fromDay, toDay].
+ * A working day with credit but no voice join is "partial", not "missing". Never throws.
+ */
+export async function creditedDays(guildId: string, userIds: string[], fromDay: string, toDay: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!userIds.length) return out;
+  try {
+    const rows = await prisma.downtimeCredit.findMany({
+      where: { guildId, userId: { in: userIds }, day: { gte: fromDay, lte: toDay }, seconds: { gt: 0 } },
+      select: { userId: true, day: true },
+    });
+    for (const r of rows) out.add(`${r.userId}|${r.day}`);
+  } catch (err) {
+    logger.warn({ err }, "Could not read downtime credit; days without a join stay as they are");
+    out.clear();
+  }
+  return out;
+}
+
 /** HR input → span, or a DowntimeInputError (shown as 400). */
 export function validateWindowInput(startIso: unknown, endIso: unknown): Span {
   const start = new Date(String(startIso)).getTime();

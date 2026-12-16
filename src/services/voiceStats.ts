@@ -1,6 +1,6 @@
 import { prisma } from "../core/db.js";
 import { holidayMap } from "./holidays.js";
-import { loginExtensions } from "./downtime/credit.js";
+import { creditedDays, loginExtensions } from "./downtime/credit.js";
 import { org } from "../config/loader.js";
 import { shiftDayKey, splitByTzDay, tzDateKey, tzDayStartUtc } from "../lib/time.js";
 
@@ -316,6 +316,8 @@ export async function complianceForDay(
   ]);
 
   const secondsByUser = new Map(attendance.map((a) => [a.userId, a.seconds]));
+  // Downtime credit counts as presence: no join but credit is judged on seconds, not "absent".
+  const credited = await creditedDays(guildId, members.map((m) => m.id), day, day);
   const pending = await pendingByUser(guildId);
   for (const [userId, perDay] of pending) {
     const extra = perDay.get(day);
@@ -348,7 +350,8 @@ export async function complianceForDay(
     const seconds = secondsByUser.get(m.id) ?? 0;
     const first = firstJoin.get(m.id) ?? null;
     const live = liveUsers.has(m.id);
-    const loginOnTime = first !== null && first <= loginCutoff;
+    const creditOnly = first === null && credited.has(`${m.id}|${day}`) && seconds > 0;
+    const loginOnTime = creditOnly || (first !== null && first <= loginCutoff);
     const metHours = seconds >= requiredSeconds;
 
     // Mid-day, a shortfall isn't a breach yet — the member is still working.
@@ -358,7 +361,7 @@ export async function complianceForDay(
     let status: ComplianceStatus;
     if (untracked) status = "untracked";
     else if (!workday) status = "off-day";
-    else if (first === null) status = isToday && now <= loginCutoff ? "not-joined-yet" : "absent";
+    else if (first === null && !creditOnly) status = isToday && now <= loginCutoff ? "not-joined-yet" : "absent";
     else if (loginOnTime && metHours) status = "compliant";
     else if (!loginOnTime && metHours) status = "late-login";
     else if (!loginOnTime) status = stillEarning ? "late-login" : "late-and-short";
