@@ -32,16 +32,26 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
     const now = opts.now ?? new Date();
     const today = tzDateKey(now);
     const from = period.from;
-    const to = period.to > today ? today : period.to;
-    const settled = settledThrough(now);
     const p = org.attendancePolicy;
     const e = org.enforcement;
-    const member = await prisma.member.findUnique({ where: { id: userId } });
+    const [member, terminations] = await Promise.all([
+        prisma.member.findUnique({ where: { id: userId } }),
+        prisma.termination.findMany({ where: { guildId, userId }, orderBy: { createdAt: "desc" } }),
+    ]);
     if (!member || member.guildId !== guildId)
         throw new Error("Member not found.");
+    // After the internship ended there is nothing to judge: the record stops on that day
+    // (the earliest termination, else the day the intern was marked former).
+    const endedAt = terminations.length ? terminations[terminations.length - 1].createdAt : member.status === "former" ? member.formerAt : null;
+    const endedDay = endedAt ? tzDateKey(endedAt) : null;
+    let to = period.to > today ? today : period.to;
+    if (endedDay && endedDay < to)
+        to = endedDay < from ? from : endedDay;
+    const settledNow = settledThrough(now);
+    const settled = settledNow < to ? settledNow : to;
     const rangeStart = tzDayStartUtc(from);
     const rangeEnd = tzDayStartUtc(shiftDayKey(to, 1));
-    const [calendar, sessions, credits, leaves, holidays, warns, warnRows, terminations, autoWarn, ems] = await Promise.all([
+    const [calendar, sessions, credits, leaves, holidays, warns, warnRows, autoWarn, ems] = await Promise.all([
         buildCalendars(guildId, { userId }, from, to).then((c) => c[0] ?? null),
         prisma.voiceSession.findMany({
             where: { guildId, userId, joinedAt: { lt: rangeEnd }, OR: [{ leftAt: null }, { leftAt: { gt: new Date(rangeStart.getTime() - 86400_000) } }] },
@@ -58,7 +68,6 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         holidayMap(guildId),
         memberWarnings(guildId, userId),
         prisma.warn.findMany({ where: { guildId, userId }, select: { id: true, externalUid: true, dmChannelId: true, dmMessageId: true } }),
-        prisma.termination.findMany({ where: { guildId, userId }, orderBy: { createdAt: "desc" } }),
         getAutoWarn(),
         (opts.ems ?? fetchEmsRecord)(userId, from, to),
     ]);
@@ -240,7 +249,17 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         generatedBy: "CyArt DIS (automated record)",
         requestedBy,
         timezone: "IST (Asia/Kolkata)",
-        period: { from, to, label: period.label, fromLabel: fmtDayKey(from), toLabel: fmtDayKey(to), settledThrough: settled },
+        period: {
+            from,
+            to,
+            label: period.label,
+            fromLabel: fmtDayKey(from),
+            toLabel: fmtDayKey(to),
+            settledThrough: settled,
+            endedNote: endedDay && endedDay <= to && to !== (period.to > today ? today : period.to)
+                ? `The record ends on ${fmtDayKey(to)}, the day the internship ended; later days are not judged.`
+                : null,
+        },
         intern,
         summary: { ...summary, standing: warns.strikes, strikeLimit: warns.strikeLimit, totals, governedBy: emsLadder ? "EMS strictness ladder" : "DIS enforcement" },
         warnings: { rows, draftsExcluded: warns.warnings.filter((w) => !isIssued(w.status)).length, emsOnly },

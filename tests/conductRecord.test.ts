@@ -127,6 +127,7 @@ describe("leave", () => {
     );
     expect(l.reason).toBe("Fever — doctor's note attached");
     expect(l.reasonBy).toBe("staff");
+    expect(lib.leaveRow({ ...(l as never), id: 6, uid: "v", type: "casual", status: "revoked", startAt: new Date("2026-12-17T06:00:00Z"), endAt: new Date("2026-12-17T12:00:00Z"), reason: "x", documentUrl: null, approvedDays: null, reviewedById: "555", reviewedAt: null, createdAt: new Date(), halfDay: false, halfStart: null, halfEnd: null, channelId: "777" }, ["2026-12-17"], "999")).toMatchObject({ reasonBy: "intern", statusLabel: "Approved, later revoked by staff" });
     expect(l.dayCount).toBe(2);
     expect(l.documentProvided).toBe(true);
     expect(l.dates).toBe("Thu, 17 Dec 2026 to Fri, 18 Dec 2026");
@@ -227,7 +228,8 @@ describe("summary and termination", () => {
   it("states an active internship plainly", () => {
     const s = lib.summaryOf(base);
     expect(s.status).toBe("Active");
-    expect(s.outcome).toBe("The internship is active as of 21 Dec 2026, 11:30 IST. 2 standing warnings are on the DIS record, against a limit of 3.");
+    expect(s.outcome).toBe("The internship is active as of 21 Dec 2026, 11:30 IST. 2 standing warnings are on the DIS record. EMS keeps the warning count that applies to this intern.");
+    expect(lib.summaryOf({ ...base, emsLadder: false }).outcome).toMatch(/against a limit of 3\.$/);
     expect(s.facts[0]).toBe("No settled working days fall within the period.");
     expect(lib.summaryOf({ ...base, emsLadder: false }).rule).toMatch(/DIS enforcement rule, 3 standing warnings/);
   });

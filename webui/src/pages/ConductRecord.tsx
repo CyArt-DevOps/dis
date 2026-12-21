@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useHrPost } from "../lib/hr";
 import { navigate } from "../lib/router";
 import "./record.css";
@@ -81,7 +81,7 @@ interface LeaveRow {
   dates: string;
   dayCount: number;
   reason: string;
-  reasonBy: "intern" | "staff";
+  reasonBy: "intern" | "staff" | "ems";
   documentProvided: boolean;
   requestedAt: string;
   decidedAt: string | null;
@@ -122,7 +122,7 @@ interface Record {
   generatedBy: string;
   requestedBy: string;
   timezone: string;
-  period: { from: string; to: string; label: string; fromLabel: string; toLabel: string; settledThrough: string };
+  period: { from: string; to: string; label: string; fromLabel: string; toLabel: string; settledThrough: string; endedNote: string | null };
   intern: {
     name: string;
     discordId: string;
@@ -246,7 +246,7 @@ function Legend({ items }: { items: DayStatus[] }) {
 
 /** Daily hours: voice time (solid) and downtime credit (hatched) per day, against the day's requirement (dashed). */
 function HoursChart({ days }: { days: DayRow[] }) {
-  const rows = days.filter((d) => d.status !== "off" && d.status !== "untracked");
+  const rows = days.filter((d) => d.status !== "untracked" && (d.status !== "off" || d.seconds > 0));
   if (!rows.length) return <div className="cr-missing">No working days in the period.</div>;
   const W = 720;
   const H = 190;
@@ -453,6 +453,9 @@ function WarningTimeline({ r }: { r: Record }) {
 
 export function ConductRecordPage({ userId }: { userId: string }) {
   const hp = useHrPost();
+  // The HR session changes identity on sign-in and expiry; the record loads once per input, not per session.
+  const hpRef = useRef(hp);
+  hpRef.current = hp;
   const params = new URLSearchParams(window.location.search);
   const [period, setPeriod] = useState<"full" | "month">(params.get("period") === "month" ? "month" : "full");
   const [month, setMonth] = useState(params.get("month") ?? new Date().toISOString().slice(0, 7));
@@ -464,7 +467,7 @@ export function ConductRecordPage({ userId }: { userId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const r = await hp<Record>(`/api/profile/${encodeURIComponent(userId)}/record`, { period, month }, "Open the conduct and attendance record");
+      const r = await hpRef.current<Record>(`/api/profile/${encodeURIComponent(userId)}/record`, { period, month }, "Open the conduct and attendance record");
       setData(r);
       const q = new URLSearchParams({ period, ...(period === "month" ? { month } : {}) });
       window.history.replaceState({}, "", `/member/${encodeURIComponent(userId)}/record?${q}`);
@@ -473,7 +476,7 @@ export function ConductRecordPage({ userId }: { userId: string }) {
     } finally {
       setLoading(false);
     }
-  }, [hp, userId, period, month]);
+  }, [userId, period, month]);
 
   useEffect(() => {
     void load();
@@ -561,7 +564,9 @@ export function ConductRecordPage({ userId }: { userId: string }) {
 
 function RecordDocument({ r }: { r: Record }) {
   const t = r.summary.totals;
-  const workRows = r.days.filter((d) => d.status !== "off" && d.status !== "untracked");
+  const ems = r.summary.governedBy === "EMS strictness ladder";
+  // Non-working days appear only when time was recorded on them (that time counts in the totals).
+  const workRows = r.days.filter((d) => d.status !== "untracked" && (d.status !== "off" || d.seconds > 0));
   const statusClass = r.summary.status === "Active" ? "active" : r.summary.status === "Internship ended" ? "ended" : "former";
   const emsClock = r.days.some((d) => d.ems);
   return (
@@ -600,7 +605,7 @@ function RecordDocument({ r }: { r: Record }) {
       </Section>
 
       {/* 2. Summary */}
-      <Section n="2" title="Summary" lead={`Figures cover settled days only (through ${dayLabel(r.period.settledThrough, { day: "2-digit", month: "short", year: "numeric" })}); a day still in progress is shown but not judged.`}>
+      <Section n="2" title="Summary" lead={`${r.period.endedNote ? `${r.period.endedNote} ` : ""}Figures cover settled days only (through ${dayLabel(r.period.settledThrough, { day: "2-digit", month: "short", year: "numeric" })}); a day still in progress is shown but not judged.`}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span className={`cr-status ${statusClass}`}>{r.summary.status}</span>
           <span className="cr-sub">Warnings administered by: {r.summary.governedBy}</span>
@@ -609,13 +614,18 @@ function RecordDocument({ r }: { r: Record }) {
           <div className="cr-kpi">
             <div className="cr-k">Standing warnings</div>
             <div className="cr-kv">
-              {r.summary.standing} <span style={{ fontSize: "10pt", color: "var(--muted)" }}>of {r.summary.strikeLimit}</span>
+              {r.summary.standing}
+              {ems ? null : <span style={{ fontSize: "10pt", color: "var(--muted)" }}> of {r.summary.strikeLimit}</span>}
             </div>
-            <div className="cr-pips" aria-hidden>
-              {Array.from({ length: r.summary.strikeLimit }, (_, i) => (
-                <span key={i} className={`cr-pip${i < r.summary.standing ? " on" : ""}`} />
-              ))}
-            </div>
+            {ems ? (
+              <div className="cr-ks">On the DIS record; EMS keeps the applicable count</div>
+            ) : (
+              <div className="cr-pips" aria-hidden>
+                {Array.from({ length: r.summary.strikeLimit }, (_, i) => (
+                  <span key={i} className={`cr-pip${i < r.summary.standing ? " on" : ""}`} />
+                ))}
+              </div>
+            )}
           </div>
           <div className="cr-kpi">
             <div className="cr-k">Attendance</div>
@@ -658,7 +668,7 @@ function RecordDocument({ r }: { r: Record }) {
           <div key={w.id} className={`cr-warn${w.standing ? "" : " withdrawn"}`}>
             <div className="cr-warn-head">
               <span className="cr-warn-title">
-                {w.strikeNumber ? `Warning ${w.strikeNumber} of ${r.summary.strikeLimit}` : "Warning (not counted)"} · {w.ref}
+                {w.strikeNumber ? (ems ? `Standing warning ${w.strikeNumber} on the DIS record` : `Warning ${w.strikeNumber} of ${r.summary.strikeLimit}`) : "Warning (not counted)"} · {w.ref}
               </span>
               <span className="cr-ref">{w.uid ? `uid ${w.uid}` : ""}</span>
             </div>
@@ -791,7 +801,7 @@ function RecordDocument({ r }: { r: Record }) {
         <Legend items={["good", "partial", "missing", "leave", "holiday", "off", "future"]} />
         <Heatmap days={r.days} />
         <h3 className="cr-h3">Daily register</h3>
-        <p className="cr-lead">One row per working, leave or holiday day in the period. Source: Attendance (day total), VoiceSession (first login), DowntimeCredit (credit).</p>
+        <p className="cr-lead">One row per working, leave or holiday day in the period, and any other day with recorded time. Source: Attendance (day total), VoiceSession (first login), DowntimeCredit (credit).</p>
         <table className="cr-table">
           <thead>
             <tr>
@@ -845,7 +855,7 @@ function RecordDocument({ r }: { r: Record }) {
                   <td className="r">{l.dayCount}</td>
                   <td>
                     <div style={{ whiteSpace: "pre-wrap" }}>"{l.reason}"</div>
-                    <div className="cr-ref">{l.reasonBy === "intern" ? "Given by the intern" : "Entered by staff when granting"}{l.documentProvided ? " · supporting document provided" : ""}</div>
+                    <div className="cr-ref">{l.reasonBy === "intern" ? "Given by the intern" : l.reasonBy === "ems" ? "As recorded in EMS" : "Entered by staff when granting"}{l.documentProvided ? " · supporting document provided" : ""}</div>
                   </td>
                   <td>
                     <b>{l.statusLabel}</b>
@@ -915,6 +925,7 @@ function RecordDocument({ r }: { r: Record }) {
           </tbody>
         </table>
         <h3 className="cr-h3">A.2 Warnings and enforcement (DIS configuration)</h3>
+        {ems ? <p className="cr-lead">The DIS warning limit and short-day rule below are not applied to this intern: the EMS strictness ladder (A.3) governs the project.</p> : null}
         <table className="cr-table">
           <thead><tr><th>Rule</th><th>As configured</th><th>Setting</th></tr></thead>
           <tbody>
@@ -942,7 +953,7 @@ function RecordDocument({ r }: { r: Record }) {
         <div className="cr-sign">
           Generated {r.generatedAt} by {r.generatedBy} at the request of {r.requestedBy}. Report id {r.reportId}. Digest {r.digest.slice(0, 16)}…
           <br />
-          This is a computer-generated record and requires no signature. Once every day of the period is settled, regenerating it for the same period from unchanged records gives the same digest.
+          This is a computer-generated record and requires no signature. The digest identifies this copy of the record's data.
         </div>
       </Section>
       <div className="cr-foot-screen">

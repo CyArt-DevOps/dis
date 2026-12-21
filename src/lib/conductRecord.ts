@@ -208,6 +208,7 @@ export function attendanceTotals(rows: DayRow[]): AttendanceTotals {
 
 export interface LeaveInput {
   id: number;
+  channelId?: string | null;
   uid: string;
   type: string;
   status: string;
@@ -252,8 +253,8 @@ export interface LeaveRow {
   days: string[];
   dayCount: number;
   reason: string;
-  /** Who typed the reason: the intern (ticket) or staff (dashboard / EMS grant). */
-  reasonBy: "intern" | "staff";
+  /** Who typed the reason: the intern (Discord leave ticket), staff (dashboard grant), or as recorded in EMS. */
+  reasonBy: "intern" | "staff" | "ems";
   documentProvided: boolean;
   requestedAt: string;
   decidedAt: string | null;
@@ -276,12 +277,22 @@ export function leaveRow(l: LeaveInput, days: string[], botId: string | null): L
     type: l.type,
     typeLabel,
     status: l.status,
-    statusLabel: l.status === "approved" ? "Approved" : l.status === "rejected" ? "Not approved" : l.status === "pending" ? "Pending decision" : l.status,
+    statusLabel:
+      l.status === "approved"
+        ? "Approved"
+        : l.status === "rejected"
+          ? "Not approved"
+          : l.status === "pending"
+            ? "Pending decision"
+            : l.status === "revoked"
+              ? "Approved, later revoked by staff"
+              : l.status,
     dates,
     days,
     dayCount: l.halfDay ? 0.5 : days.length,
     reason: l.reason,
-    reasonBy: decider.kind === "hr-dashboard" || decider.kind === "ems" ? "staff" : "intern",
+    // A Discord leave ticket (channel) carries the intern's own words; a dashboard grant carries what staff typed.
+    reasonBy: l.channelId ? "intern" : decider.kind === "hr-dashboard" ? "staff" : decider.kind === "ems" ? "ems" : "intern",
     documentProvided: Boolean(l.documentUrl),
     requestedAt: fmtInstant(l.createdAt),
     decidedAt: l.reviewedAt ? fmtInstant(l.reviewedAt) : null,
@@ -552,11 +563,13 @@ export function summaryOf(s: SummaryInput): Summary {
       (last.warnIds.length ? ` The termination record cites ${last.warnIds.map((id) => `Warn #${id}`).join(", ")}.` : "");
   } else if (s.memberStatus === "former") {
     outcome = `The intern is recorded as a former intern since ${fmtInstant(s.formerAt)}${s.formerReason ? `. The recorded reason is: "${s.formerReason}"` : "; no reason is recorded"}. No termination record is held in DIS.`;
+  } else if (s.emsLadder) {
+    outcome = `The internship is active as of ${fmtInstant(s.generatedAt)}. ${plural(s.standing, "standing warning")} ${s.standing === 1 ? "is" : "are"} on the DIS record. EMS keeps the warning count that applies to this intern.`;
   } else {
     outcome = `The internship is active as of ${fmtInstant(s.generatedAt)}. ${plural(s.standing, "standing warning")} ${s.standing === 1 ? "is" : "are"} on the DIS record, against a limit of ${s.strikeLimit}.`;
   }
   const rule = s.emsLadder
-    ? "Warnings and terminations for this intern's project are administered by the EMS strictness ladder; DIS automatic warnings are switched off for the project. The ladder rules are set out in Appendix A."
+    ? "Warnings and terminations for this intern's project are administered by the EMS strictness ladder; DIS automatic warnings and the DIS warning limit do not apply to the project. The ladder rules are set out in Appendix A.3."
     : `Under the DIS enforcement rule, ${s.strikeLimit} standing warnings lead to termination for non-compliance (enforcement mode: ${s.enforcementMode}). See Appendix A.`;
   const facts: string[] = [];
   if (t.workingDays) {
