@@ -939,7 +939,29 @@ function RecordDocument({ r }: { r: Record }) {
           <div className="cr-missing">No leave requests overlap the period.</div>
         )}
         {r.holidays.length ? (
-          <p className="cr-p">Public holidays excluded from attendance: {r.holidays.map((h) => `${h.name} (${dayLabel(h.day, { day: "2-digit", month: "short" })})`).join(", ")}.</p>
+          <>
+            <h3 className="cr-h3">Public holidays excluded from attendance</h3>
+            <table className="cr-table">
+              <thead>
+                <tr><th>Reason</th><th>Date</th><th>Reason</th><th>Date</th></tr>
+              </thead>
+              <tbody>
+                {Array.from({ length: Math.ceil(r.holidays.length / 2) }, (_, i) => {
+                  const left = r.holidays[i * 2]!;
+                  const right = r.holidays[i * 2 + 1];
+                  const when = (d: string) => dayLabel(d, { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
+                  return (
+                    <tr key={left.day}>
+                      <td>{left.name}</td>
+                      <td className="nowrap">{when(left.day)}</td>
+                      <td>{right?.name ?? ""}</td>
+                      <td className="nowrap">{right ? when(right.day) : ""}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
         ) : null}
       </Section>
 
