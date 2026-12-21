@@ -186,13 +186,19 @@ describe("warnings", () => {
     const ems = {
       id: 77, source: "attendance", subject: "Absent", description: "", issuedDate: "2026-12-18", warningNumber: 1, final: false, withdrawn: false,
       acknowledged: false, acknowledgedAt: null, ackDueAt: null, reached: { dm: "failed", thread: "sent", email: null },
-      reachedAt: { dm: null, thread: "2026-12-18T12:30:00Z", email: null }, employeeResponse: "I was in hospital.",
+      reachedAt: { dm: null, thread: "2026-12-18T12:30:00Z", email: null }, emsNote: "Acknowledged on Discord",
     };
     const w = lib.warningRow(warn({ source: "ems", kind: "conduct", ackDueAt: null }), P, text, ems, now);
     expect(w.delivery[1]).toBe(
       "EMS delivery ladder (EMS warning #77): Discord DM: failed; private thread: delivered (18 Dec 2026, 18:00 IST); email: not attempted."
     );
-    expect(w.explanation).toBe('Recorded in EMS: "I was in hospital."');
+    expect(w.delivery[2]).toBe('EMS note on this warning (written by EMS or staff): "Acknowledged on Discord"');
+    expect(w.explanation).toBe("No explanation from the intern is recorded in DIS (EMS records were not available).");
+    const listed = lib.warningRow(warn({ source: "ems", ackDueAt: null }), P, text, ems, now, { emsAvailable: true, emsExplanations: 2 });
+    expect(listed.explanation).toMatch(/listed after the warnings/);
+    const noneInEms = lib.warningRow(warn({ source: "ems", ackDueAt: null }), P, text, null, now, { emsAvailable: true, emsExplanations: 0 });
+    expect(noneInEms.delivery[1]).toMatch(/EMS returned no matching warning/);
+    expect(noneInEms.explanation).toBe("No explanation from the intern is recorded in DIS or EMS for this period.");
     const none = lib.warningRow(warn({ source: "ems", ackDueAt: null }), P, text, null, now);
     expect(none.delivery[1]).toMatch(/not available from EMS/);
   });
@@ -242,6 +248,14 @@ describe("summary and termination", () => {
 });
 
 describe("EMS record", () => {
+  it("reads explanations and the deadline outcome", () => {
+    const r = parseEmsRecord({
+      tasks: [{ id: 6, title: "Parser", dueAt: "2026-12-10T12:30:00Z", extendedTo: "2026-12-15T12:30:00Z", extensionReason: "Exam week", status: "in_progress", outcome: "extended" }],
+      excuses: [{ id: 9, day: "2026-12-10", kind: "absent", text: "Power cut", at: "2026-12-10T15:00:00Z", status: "rejected", strikeStatus: "active" }],
+    });
+    expect(r.available && r.excuses?.[0]?.text).toBe("Power cut");
+    expect(r.available && r.tasks?.[0]?.outcome).toBe("extended");
+  });
   it("keeps valid items and counts the rest", () => {
     const r = parseEmsRecord({
       employeeId: 42,

@@ -34,7 +34,7 @@ interface DayRow {
   halfDay: { start: string; end: string } | null;
   holidayName: string | null;
   leaveId: number | null;
-  ems: { clockIn: string | null; clockOut: string | null; seconds: number | null } | null;
+  ems: { clockIn: string | null; clockOut: string | null; seconds: number | null; lateByMinutes: number | null } | null;
 }
 
 interface WarningRow {
@@ -69,7 +69,7 @@ interface EmsWarning {
   acknowledged: boolean;
   acknowledgedAt: string | null;
   reached: { dm: string | null; thread: string | null; email: string | null };
-  employeeResponse?: string | null;
+  emsNote?: string | null;
 }
 
 interface LeaveRow {
@@ -147,7 +147,12 @@ interface Record {
     totals: Totals;
     governedBy: string;
   };
-  warnings: { rows: WarningRow[]; draftsExcluded: number; emsOnly: EmsWarning[] };
+  warnings: {
+    rows: WarningRow[];
+    draftsExcluded: number;
+    emsOnly: EmsWarning[];
+    explanations: { ref: string; day: string; kind: string; text: string; submittedAt: string; decision: string }[] | null;
+  };
   deadlines: {
     available: boolean;
     note: string;
@@ -721,7 +726,7 @@ function RecordDocument({ r }: { r: Record }) {
           <>
             <h3 className="cr-h3">Warnings held in EMS only</h3>
             <table className="cr-table">
-              <thead><tr><th>EMS id</th><th>Date</th><th>Subject</th><th>Reached</th><th>Acknowledged</th><th>Intern's response</th></tr></thead>
+              <thead><tr><th>EMS id</th><th>Date</th><th>Subject</th><th>Reached</th><th>Acknowledged</th><th>EMS note</th></tr></thead>
               <tbody>
                 {r.warnings.emsOnly.map((w) => (
                   <tr key={w.id}>
@@ -730,13 +735,38 @@ function RecordDocument({ r }: { r: Record }) {
                     <td>{w.subject}</td>
                     <td>DM {w.reached.dm ?? "-"}, thread {w.reached.thread ?? "-"}, email {w.reached.email ?? "-"}</td>
                     <td>{w.acknowledged ? `Yes${w.acknowledgedAt ? `, ${new Date(w.acknowledgedAt).toLocaleString("en-GB", { timeZone: "Asia/Kolkata" })}` : ""}` : "No"}</td>
-                    <td>{w.employeeResponse ?? "None recorded"}</td>
+                    <td>{w.emsNote ?? "-"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </>
         ) : null}
+        <h3 className="cr-h3">Explanations submitted by the intern</h3>
+        {r.warnings.explanations === null ? (
+          <div className="cr-missing">Explanations are submitted in EMS against a strike day. {r.ems.available ? "EMS did not include them in its answer." : r.ems.note}</div>
+        ) : r.warnings.explanations.length ? (
+          <>
+            <p className="cr-lead">The intern's own words, quoted as submitted in EMS against each strike day, with the decision taken on them.</p>
+            <table className="cr-table">
+              <thead><tr><th>Ref</th><th>Strike day</th><th>Strike</th><th>Explanation as submitted</th><th>Submitted</th><th>Decision</th></tr></thead>
+              <tbody>
+                {r.warnings.explanations.map((x) => (
+                  <tr key={x.ref}>
+                    <td className="nowrap cr-ref">{x.ref}</td>
+                    <td className="nowrap">{x.day}</td>
+                    <td>{x.kind}</td>
+                    <td style={{ whiteSpace: "pre-wrap" }}>"{x.text}"</td>
+                    <td>{x.submittedAt}</td>
+                    <td>{x.decision}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : (
+          <div className="cr-missing">The intern submitted no explanation in EMS during the period.</div>
+        )}
         {!r.ems.available ? <div className="cr-missing" style={{ marginTop: 8 }}>EMS delivery trail and acknowledgements: {r.ems.note}</div> : null}
       </Section>
 
@@ -781,7 +811,7 @@ function RecordDocument({ r }: { r: Record }) {
           <span><svg width="10" height="10" aria-hidden><rect width="10" height="10" fill="url(#cr-hatch)" /></svg>Downtime credit</span>
           <span><svg width="16" height="8" aria-hidden><line x1="0" x2="16" y1="4" y2="4" stroke="#111827" strokeDasharray="3 2" strokeWidth="1.4" /></svg>Required hours</span>
         </div>
-        {!emsClock ? <div className="cr-missing">EMS clock-in and clock-out: {r.ems.available ? "EMS did not include clock records in its answer." : r.ems.note}</div> : null}
+        {!emsClock ? <div className="cr-missing">EMS clock-in and clock-out: {r.ems.available ? "EMS returned no clock-in records for this intern in the period." : r.ems.note}</div> : null}
       </Section>
 
       {/* 6. Lateness and daily login */}
@@ -827,7 +857,12 @@ function RecordDocument({ r }: { r: Record }) {
                   <td className="r">{hm(d.seconds)}</td>
                   <td className="r">{st === "leave" || st === "holiday" ? "-" : hm(d.requiredSeconds)}</td>
                   <td className="r">{d.creditSeconds ? hm(d.creditSeconds) : "-"}</td>
-                  {emsClock ? <td className="nowrap">{d.ems ? `${istClock(d.ems.clockIn)}–${istClock(d.ems.clockOut)}` : "-"}</td> : null}
+                  {emsClock ? (
+                    <td className="nowrap">
+                      {d.ems ? `${istClock(d.ems.clockIn)}–${istClock(d.ems.clockOut)}` : "-"}
+                      {d.ems?.lateByMinutes ? <div className="cr-ref">EMS: late {d.ems.lateByMinutes} min</div> : null}
+                    </td>
+                  ) : null}
                   <td className="cr-ref">
                     {d.firstSessionId ? `VS #${d.firstSessionId}` : ""}
                     {d.leaveId ? ` Leave #${d.leaveId}` : ""}

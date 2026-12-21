@@ -101,7 +101,7 @@ export interface DayRow {
   holidayName: string | null;
   leaveId: number | null;
   /** EMS clock-in/out for the day, when EMS supplied it. */
-  ems: { clockIn: string | null; clockOut: string | null; seconds: number | null } | null;
+  ems: { clockIn: string | null; clockOut: string | null; seconds: number | null; lateByMinutes: number | null } | null;
 }
 
 export interface SessionRef {
@@ -322,7 +322,7 @@ export interface WarnInput {
   notes: { id: number; author: string; body: string; kind: string; notified: boolean; createdAt: Date }[];
 }
 
-/** One EMS warning as EMS reports it (shape of api services/myWarnings.js, plus the intern's response). */
+/** One EMS warning as EMS reports it (api services/disMemberRecord.js). */
 export interface EmsWarning {
   id: number;
   source: string;
@@ -337,7 +337,8 @@ export interface EmsWarning {
   ackDueAt: string | null;
   reached: { dm: string | null; thread: string | null; email: string | null };
   reachedAt?: { dm: string | null; thread: string | null; email: string | null };
-  employeeResponse?: string | null;
+  /** formal_warnings.employee_response: written by EMS or staff (acknowledgement channel, withdrawal reason), never the intern. */
+  emsNote?: string | null;
   disUid?: string | null;
 }
 
@@ -391,7 +392,14 @@ export function ruleBreached(kind: string, source: string, p: RulePolicy): strin
  * One issued warning, with what DIS recorded about its delivery and acknowledgement.
  * `dayText` gives the recorded attendance for an evidence day (null when the day is outside the record).
  */
-export function warningRow(w: WarnInput, p: RulePolicy, dayText: (day: string) => string | null, ems: EmsWarning | null, now: Date): WarningRow {
+export function warningRow(
+  w: WarnInput,
+  p: RulePolicy,
+  dayText: (day: string) => string | null,
+  ems: EmsWarning | null,
+  now: Date,
+  opts: { emsAvailable?: boolean; emsExplanations?: number } = {}
+): WarningRow {
   const standing = w.strikeNumber !== null;
   const evidence = w.days.map((day) => ({ day, text: dayText(day) ?? "Outside the period of this record." }));
   const delivery: string[] = [];
@@ -402,6 +410,9 @@ export function warningRow(w: WarnInput, p: RulePolicy, dayText: (day: string) =
       const step = (label: string, st: string | null, when: string | null) =>
         `${label}: ${st ? (st === "sent" ? "delivered" : st) : "not attempted"}${when ? ` (${fmtInstant(new Date(when))})` : ""}`;
       delivery.push(`EMS delivery ladder (EMS warning #${ems.id}): ${step("Discord DM", ems.reached.dm, at.dm)}; ${step("private thread", ems.reached.thread, at.thread)}; ${step("email", ems.reached.email, at.email)}.`);
+      if (ems.emsNote) delivery.push(`EMS note on this warning (written by EMS or staff): "${ems.emsNote}"`);
+    } else if (opts.emsAvailable) {
+      delivery.push("EMS returned no matching warning for this mirror, so its delivery trail (DM, private thread, email) is not shown.");
     } else {
       delivery.push("The EMS delivery trail (DM, private thread, email) was not available from EMS when this record was generated.");
     }
@@ -455,9 +466,12 @@ export function warningRow(w: WarnInput, p: RulePolicy, dayText: (day: string) =
           : w.status === "dm-failed"
             ? "Standing; delivery failed"
             : "Standing";
-  const explanation = ems?.employeeResponse
-    ? `Recorded in EMS: "${ems.employeeResponse}"`
-    : "No explanation from the intern is recorded in DIS" + (w.source === "ems" && !ems ? " (EMS records were not available)." : ".");
+  // Explanations are kept per strike day in EMS, not per warning: they are listed once, in the section's explanations table.
+  const explanation = opts.emsExplanations
+    ? "No explanation is recorded against this warning itself. The explanations the intern submitted in EMS are listed after the warnings."
+    : opts.emsAvailable
+      ? "No explanation from the intern is recorded in DIS or EMS for this period."
+      : "No explanation from the intern is recorded in DIS" + (w.source === "ems" ? " (EMS records were not available)." : ".");
 
   return {
     id: w.id,

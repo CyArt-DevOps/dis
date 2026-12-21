@@ -66,7 +66,7 @@ const prisma = {
 };
 vi.mock("../src/core/db.js", () => ({ prisma }));
 
-const { buildConductRecord } = await import("../src/services/conductRecord.js");
+const { buildConductRecord, deadlineRow } = await import("../src/services/conductRecord.js");
 
 describe("buildConductRecord for an ended internship", () => {
   it("stops the record on the day it ended and states the termination from its record", async () => {
@@ -90,5 +90,32 @@ describe("buildConductRecord for an ended internship", () => {
     expect(r.intern.emsId).toBeNull();
     expect(r.digest).toMatch(/^[0-9a-f]{64}$/);
     expect(r.reportId).toBe("CR-1-20261201-20261211-202612211130");
+  });
+});
+
+describe("task deadlines from EMS", () => {
+  const now = new Date("2026-12-21T06:00:00Z");
+  const t = (o: Record<string, unknown>) => ({ id: "1", title: "Task", dueAt: "2026-12-10T12:30:00Z", status: "in_progress", ...o }) as never;
+  it("a lead's 'not completed' is a missed deadline, with its note", () => {
+    const r = deadlineRow(t({ outcome: "not_completed", outcomeAt: "2026-12-10T13:00:00Z", outcomeNote: "No work shown" }), now);
+    expect(r.missed).toBe(true);
+    expect(r.status).toBe("Recorded as not completed at the deadline (10 Dec 2026, 18:30 IST): No work shown");
+  });
+  it("work received at the deadline is met even without a submission time", () => {
+    const r = deadlineRow(t({ status: "completed", outcome: "received", outcomeAt: "2026-12-10T13:00:00Z" }), now);
+    expect(r.missed).toBe(false);
+    expect(r.submitted).toBe("Completed; no submission time recorded");
+  });
+  it("an extension moves the deadline the submission is judged against", () => {
+    const r = deadlineRow(t({ extendedTo: "2026-12-15T12:30:00Z", extensionReason: "Exam week", submittedAt: "2026-12-14T10:00:00Z" }), now);
+    expect(r.missed).toBe(false);
+    expect(r.extension).toBe("Extended to 15 Dec 2026, 18:00 IST: Exam week");
+    expect(deadlineRow(t({ submittedAt: "2026-12-11T10:00:00Z" }), now).submitted).toMatch(/after the deadline/);
+  });
+  it("a past deadline with nothing done is missed; a future one is not yet due", () => {
+    expect(deadlineRow(t({}), now).missed).toBe(true);
+    const future = deadlineRow(t({ dueAt: "2026-12-30T12:30:00Z" }), now);
+    expect(future.missed).toBe(false);
+    expect(future.submitted).toBe("Not yet due");
   });
 });
