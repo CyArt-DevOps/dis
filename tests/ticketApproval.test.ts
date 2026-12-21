@@ -41,8 +41,10 @@ const requestLetterhead = vi.fn(async (_: unknown) => ({ result: "unavailable", 
 vi.mock("../src/services/letterhead.js", () => ({ requestLetterhead }));
 const requestCompletion = vi.fn(async (_: unknown) => ({ result: "not_complete", message: "x" }) as Record<string, unknown>);
 vi.mock("../src/services/completion.js", () => ({ requestCompletion }));
+const emsPost = vi.fn(async (_path: string, _body: unknown) => ({ found: true, start_date: "2026-11-16" }) as unknown);
+vi.mock("../src/services/emsClient.js", () => ({ emsPost }));
 
-const { startTicketAuto, readTicketState, ticketDraftHandler, isNewProject, newProjects, draftText } = await import("../src/interactions/ticketAuto.js");
+const { startTicketAuto, readTicketState, ticketDraftHandler, isNewProject, newProjects, draftText, startsAfterCutoff, newProjectsAfter, clearProjectStartCache } = await import("../src/interactions/ticketAuto.js");
 
 const send = vi.fn(async () => ({}));
 const officeSend = vi.fn(async () => ({}));
@@ -75,6 +77,10 @@ beforeEach(() => {
   tenureFind.mockResolvedValue(null);
   memberFindUnique.mockResolvedValue(null);
   membership.mockReturnValue({});
+  emsPost.mockReset();
+  emsPost.mockResolvedValue({ found: true, start_date: "2026-11-16" });
+  clearProjectStartCache();
+  delete process.env.TICKET_NEW_PROJECTS_AFTER;
 });
 afterEach(() => { delete process.env.TICKET_AUTO; delete process.env.TICKET_NEW_PROJECTS; });
 
@@ -133,6 +139,45 @@ describe("gate", () => {
     process.env.TICKET_APPROVAL = "off";
     await startTicketAuto(guild, 7, { subject: "Security deposit refund", details: "My deposit has not been refunded after the internship" });
     expect(send).toHaveBeenCalled();
+  });
+});
+
+describe("new projects by start date (user 2026-12-22: starts after 22/12/2026)", () => {
+  const refund = { subject: "Security deposit refund", details: "My deposit has not been refunded after the internship" };
+  it("pure: strictly after the cut-off; no date is never new; the cut-off can be set", () => {
+    expect(newProjectsAfter({})).toBe("2026-12-22");
+    expect(newProjectsAfter({ TICKET_NEW_PROJECTS_AFTER: "2027-01-01" })).toBe("2027-01-01");
+    expect(newProjectsAfter({ TICKET_NEW_PROJECTS_AFTER: "soon" })).toBe("2026-12-22");
+    expect(startsAfterCutoff("2026-12-23", "2026-12-22")).toBe(true);
+    expect(startsAfterCutoff("2026-12-22", "2026-12-22")).toBe(false);
+    expect(startsAfterCutoff(null, "2026-12-22")).toBe(false);
+  });
+  it("a project starting after the cut-off is answered directly", async () => {
+    membership.mockReturnValue({ project: { key: "nova", name: "Nova" } });
+    emsPost.mockResolvedValue({ found: true, start_date: "2026-12-28" });
+    await startTicketAuto(guild, 7, refund);
+    expect(emsPost).toHaveBeenCalledWith("/project/start", { key: "nova", name: "Nova" }, 4000);
+    expect(send).toHaveBeenCalled();
+  });
+  it("a running project (started before) needs approval", async () => {
+    membership.mockReturnValue({ project: { key: "op-sour", name: "Op Sour" } });
+    await startTicketAuto(guild, 7, refund);
+    expect(send).not.toHaveBeenCalled();
+    expect(draft().content).toContain("Op Sour");
+  });
+  it("EMS down, project unknown in EMS, or no project: approval (fail closed)", async () => {
+    membership.mockReturnValue({ project: { key: "nova", name: "Nova" } });
+    emsPost.mockRejectedValue(new Error("down"));
+    await startTicketAuto(guild, 7, refund);
+    expect(send).not.toHaveBeenCalled();
+    settings.clear(); clearProjectStartCache(); approvalsSend.mockClear();
+    emsPost.mockResolvedValue({ found: false, start_date: null });
+    await startTicketAuto(guild, 7, refund);
+    expect(send).not.toHaveBeenCalled();
+    settings.clear(); membership.mockReturnValue({}); emsPost.mockClear();
+    await startTicketAuto(guild, 7, refund);
+    expect(emsPost).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 });
 

@@ -16,6 +16,7 @@ import { LETTERHEAD_PAGE_DEFAULT, MSG, classifyTicket, hasDetails, decideAlt, mi
 import { TicketRag } from "../ai/ticketRag.js";
 import { handleTicket } from "../ai/ticketAgent.js";
 import { KnowledgeBase } from "../ai/rag.js";
+import { emsPost } from "../services/emsClient.js";
 /**
  * Automatic answers for four kinds of support tickets (user's rules, 2026-12-13; rules in src/ai/ticketRules.ts):
  *
@@ -654,8 +655,10 @@ export async function onTicketChannelMessage(message) {
  * Projects that were already running before the automation (the last ~3 months) carry context the bot does not
  * have, so its answers there could be wrong. For those, the bot never writes in the ticket by itself: each reply
  * is posted as a draft in the staff approvals channel, and it reaches the intern only when a Manager or HR clicks
- * "Approve and send". New projects (TICKET_NEW_PROJECTS: project keys or names, comma separated) are answered
- * directly. Fails closed: no project on record, or the list empty → every reply needs approval.
+ * "Approve and send". New projects are answered directly: user 2026-12-22, "any project that starts after
+ * 22/12/2026" (EMS projects.start_date, asked over the signed EMS route /project/start and cached for an hour;
+ * the cut-off is TICKET_NEW_PROJECTS_AFTER, default 2026-12-22, strictly after). TICKET_NEW_PROJECTS (keys or names)
+ * can add a project by hand. Fails closed: no project on record, no start date, or EMS not answering → approval.
  * TICKET_APPROVAL=off switches the gate off (all tickets answered directly, as before).
  * Account changes (alt_account) wait for the same click. Drafts live in BotSetting "ticketDraft:<key>".
  */
@@ -665,6 +668,32 @@ export const approvalOff = (env = process.env) => (env.TICKET_APPROVAL ?? "").tr
 export const newProjects = (env = process.env) => (env.TICKET_NEW_PROJECTS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 /** Pure. A project (key and/or name) is a new one when either matches the list. */
 export const isNewProject = (project, list) => Boolean(project && list.length && [project.key, project.name].some((x) => x && list.includes(x.trim().toLowerCase())));
+/** Pure. The cut-off (YYYY-MM-DD): projects starting strictly after it are new. */
+export const newProjectsAfter = (env = process.env) => /^\d{4}-\d{2}-\d{2}$/.test(env.TICKET_NEW_PROJECTS_AFTER?.trim() ?? "") ? env.TICKET_NEW_PROJECTS_AFTER.trim() : "2026-12-22";
+/** Pure. A start date strictly after the cut-off; no date = not new (fail closed). */
+export const startsAfterCutoff = (start, cutoff = newProjectsAfter()) => Boolean(start && /^\d{4}-\d{2}-\d{2}$/.test(start) && start > cutoff);
+const startCache = new Map();
+const START_TTL = 60 * 60 * 1000;
+/** EMS start date of the project (cached 1 h; a failed lookup is cached 5 min so a down EMS is not hammered). */
+async function projectStartDate(p) {
+    const id = `${p.key ?? ""}|${p.name ?? ""}`;
+    const hit = startCache.get(id);
+    if (hit && Date.now() - hit.at < START_TTL)
+        return hit.start;
+    try {
+        const r = await emsPost("/project/start", { key: p.key ?? undefined, name: p.name ?? undefined }, 4000);
+        const start = r?.found ? r.start_date ?? null : null;
+        startCache.set(id, { at: Date.now(), start });
+        return start;
+    }
+    catch (err) {
+        logger.warn({ err, project: p.key ?? p.name }, "Project start date not available from EMS; the reply needs approval");
+        startCache.set(id, { at: Date.now() - START_TTL + 5 * 60 * 1000, start: null });
+        return null;
+    }
+}
+/** Tests clear the start-date cache. */
+export function clearProjectStartCache() { startCache.clear(); }
 /** The opener's project (roles first, then the saved profile) and whether replies need approval. Never throws. */
 export async function approvalGate(guild, openerId) {
     if (approvalOff())
@@ -678,7 +707,11 @@ export async function approvalGate(guild, openerId) {
             if (row?.project)
                 project = { key: org.projects.find((p) => p.name === row.project)?.key ?? null, name: row.project };
         }
-        return { gated: !isNewProject(project, newProjects()), project: project?.name ?? project?.key ?? null };
+        const name = project?.name ?? project?.key ?? null;
+        if (isNewProject(project, newProjects()))
+            return { gated: false, project: name };
+        const started = project ? await projectStartDate(project) : null;
+        return { gated: !startsAfterCutoff(started), project: name };
     }
     catch {
         return { gated: true, project: null };
