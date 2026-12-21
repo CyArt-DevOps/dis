@@ -6,6 +6,7 @@ import { parseDateTime, formatInTz } from "../lib/time.js";
 import { prisma } from "../core/db.js";
 import { finalizeDecision } from "../interactions/leave.js";
 import { HALF_DAY_STARTS, halfDayEnd } from "../lib/halfDay.js";
+import { reportActivity } from "../services/emsOutbox.js";
 import {
   checkHalfDayRequest,
   clipField,
@@ -236,6 +237,7 @@ export const leave: SlashCommand = {
           status: "pending",
         },
       });
+      reportActivity("leave.requested", target.id, type, row.id);
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       await finalizeDecision(interaction, actor, row.id, true);
       return;

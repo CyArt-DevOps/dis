@@ -8,6 +8,7 @@ import { joinedStatus, meetingWindow, secondsInWindow } from "./meetingMath.js";
 import { emitAttendance } from "./meetingSync.js";
 import { halfWindowError, halfWindowUtc, leaveCoversAt, toHhmm, toMinutes } from "../lib/halfDay.js";
 
+import { reportActivity } from "./emsOutbox.js";
 /**
  * Leave granted by HR straight from the dashboard profile, for specific days.
  *
@@ -170,6 +171,7 @@ export async function grantManualLeave(
       reviewedAt: new Date(),
     },
   });
+  reportActivity("leave.approved", userId, v.type, row.id);
 
   // Meetings already held on those days: an absence (or an early leave) becomes
   // excused, as it would have if the leave had existed when the meeting started.
@@ -199,6 +201,7 @@ export async function revokeManualLeave(guildId: string, userId: string, leaveId
   if (!row || row.guildId !== guildId || row.userId !== userId) throw new LeaveInputError("Leave not found.");
   if (row.status !== "approved") throw new LeaveInputError("This leave is not active.");
   await prisma.leaveRequest.update({ where: { id: leaveId }, data: { status: "revoked" } });
+  reportActivity("leave.revoked", userId, row.type, leaveId);
 
   // Put back what this grant excused, unless another approved leave still covers
   // the meeting: no join → absent; joined → present / late / left_early again.

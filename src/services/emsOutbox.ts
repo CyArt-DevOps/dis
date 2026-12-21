@@ -109,3 +109,13 @@ export function stopOutbox(): void {
   if (timer) clearInterval(timer);
   timer = null;
 }
+
+/**
+ * Who / when / what for hrbot's live board (EMS dis_activity → GET /api/integrations/hrbot/activity).
+ * No ticket subject, leave reason or termination reason: the kind, the member, a status and an id only.
+ * Never throws and never waits on the network (the row goes to the outbox like every other event).
+ */
+export type ActivityKind = "ticket.opened" | "ticket.closed" | "leave.requested" | "leave.approved" | "leave.rejected" | "leave.revoked" | "termination";
+export function reportActivity(kind: ActivityKind, userId: string, status?: string | null, ref?: string | number | null): void {
+  void enqueueEvent("activity", { kind, userId, status: status ?? null, ref: ref == null ? null : String(ref), at: new Date().toISOString() });
+}

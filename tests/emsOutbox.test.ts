@@ -17,7 +17,7 @@ let enabled = true;
 vi.mock("../src/services/emsClient.js", () => ({ emsPost: (...a: unknown[]) => post(...a), integrationEnabled: () => enabled }));
 
 const { EmsHttpError } = await import("../src/lib/emsErrors.js");
-const { backoffMs, enqueueEvent, flushOutbox, resetPruneClockForTests, MAX_ATTEMPTS } = await import("../src/services/emsOutbox.js");
+const { backoffMs, enqueueEvent, flushOutbox, reportActivity, resetPruneClockForTests, MAX_ATTEMPTS } = await import("../src/services/emsOutbox.js");
 const { prisma } = await import("../src/core/db.js");
 
 beforeEach(() => { resetPruneClockForTests(); vi.mocked(prisma.outboundEvent.deleteMany).mockClear(); rows.length = 0; post.mockReset(); enabled = true; });
@@ -103,5 +103,17 @@ describe("flushOutbox", () => {
     expect(prisma.outboundEvent.deleteMany).toHaveBeenCalledTimes(1);
     const arg = vi.mocked(prisma.outboundEvent.deleteMany).mock.calls[0]![0] as { where: { deliveredAt: { lt: Date } } };
     expect(arg.where.deliveredAt.lt.getTime()).toBeLessThan(Date.now() - 29 * 86_400_000);
+  });
+});
+
+describe("reportActivity", () => {
+  it("queues an activity event with kind, member, status and id only", async () => {
+    reportActivity("ticket.opened", "123456789012345678", "leave", 42);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.type).toBe("activity");
+    const { data } = JSON.parse(rows[0]!.payload as string);
+    expect(Object.keys(data).sort()).toEqual(["at", "kind", "ref", "status", "userId"]);
+    expect(data).toMatchObject({ kind: "ticket.opened", userId: "123456789012345678", status: "leave", ref: "42" });
   });
 });

@@ -28,6 +28,7 @@ import { ticketTypeToOffice } from "./meeting.js";
 import { baseTicketsCategory, pruneEmptyOverflow, ticketsCategoryWithRoom } from "./ticketCategory.js";
 import { findGhostTickets } from "./ticketGhosts.js";
 
+import { reportActivity } from "./emsOutbox.js";
 export const TICKET_IDS = {
   open: "ticket:open",
   openproject: "ticket:openproject", // direct project-support entry
@@ -348,6 +349,7 @@ export async function createTicket(
     await dropRow();
     throw e;
   }
+  reportActivity("ticket.opened", opener.id, type.key, row.id);
 
   const embed = new EmbedBuilder()
     .setTitle(`Ticket #${row.id} · ${type.label}`)
@@ -433,6 +435,7 @@ export async function closeTicket(
     where: { id: ticketId },
     data: { status: "closed", closedAt: new Date(), closedById: closedBy.id },
   });
+  reportActivity("ticket.closed", ticket.openerId, ticket.type, ticketId);
 
   const buffer = Buffer.from(
     `Ticket #${ticketId} · ${ticket.type} · ${ticket.subject}\nOpened by ${ticket.openerId}\nClosed by ${closedBy.user.tag}\n\n${transcript}`,
