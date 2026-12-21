@@ -22,12 +22,15 @@ export function usePath(): string {
 }
 
 export interface Route {
-  name: "overview" | "members" | "calendar" | "meetings" | "meeting" | "profile" | "warnings" | "holidays" | "tenure" | "backups";
+  name: "overview" | "record" | "members" | "calendar" | "meetings" | "meeting" | "profile" | "warnings" | "holidays" | "tenure" | "backups";
   userId?: string;
   meetingId?: number;
 }
 
 export function parseRoute(path: string): Route {
+  // Before /member/:id, which would otherwise swallow it.
+  const rec = /^\/member\/([^/]+)\/record/.exec(path);
+  if (rec) return { name: "record", userId: decodeURIComponent(rec[1]!) };
   const m = /^\/member\/([^/]+)/.exec(path);
   if (m) return { name: "profile", userId: decodeURIComponent(m[1]!) };
   if (path.startsWith("/calendar")) return { name: "calendar" };

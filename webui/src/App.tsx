@@ -14,6 +14,7 @@ import { HolidaysPage } from "./pages/Holidays";
 import { TenurePage } from "./pages/Tenure";
 import { BackupsPage } from "./pages/Backups";
 import { DowntimePage } from "./pages/Downtime";
+import { ConductRecordPage } from "./pages/ConductRecord";
 import { HrBadge, HrPasswordLink, HrProvider } from "./lib/hr";
 
 const ICON: Record<string, ReactNode> = {
@@ -140,6 +141,15 @@ export default function App() {
     route.name === name ||
     (name === "members" && route.name === "profile") ||
     (name === "meetings" && route.name === "meeting");
+
+  // The conduct record is a document: no sidebar, light paper, printable.
+  if (route.name === "record" && route.userId) {
+    return (
+      <HrProvider>
+        <ConductRecordPage userId={route.userId} />
+      </HrProvider>
+    );
+  }
 
   return (
     <HrProvider>

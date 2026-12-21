@@ -41,6 +41,7 @@ import {
 } from "../services/warnings.js";
 import { clearCalendarCache } from "../services/calendar.js";
 import { buildMemberReport, reportPeriod, trackedFromOf } from "../services/reportPdf.js";
+import { buildConductRecord } from "../services/conductRecord.js";
 import { listTenure } from "../services/tenure.js";
 import { listMessageBackups, resolveMessageBackup } from "../services/messageBackupFiles.js";
 import { DowntimeInputError, deleteWindow, listWindows, saveWindow, windowDetail } from "../services/downtime/credit.js";
@@ -423,6 +424,30 @@ app.post("/api/profile/:id/report", jsonBody, sameOrigin, requireHr, async (req,
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.setHeader("Cache-Control", "no-store");
     res.send(pdf);
+  } catch (err) {
+    if ((err as Error).message === "Member not found.") res.status(404).json({ error: "Member not found." });
+    else throw err;
+  }
+});
+
+/**
+ * Conduct and attendance record (the shareable per-intern report, rendered at
+ * /member/:id/record). One intern's own data; HR token only, like the PDF.
+ */
+app.post("/api/profile/:id/record", jsonBody, sameOrigin, requireHr, async (req, res) => {
+  const userId = String(req.params.id);
+  if (!/^\d{15,25}$/.test(userId)) {
+    res.status(400).json({ error: "Invalid member id." });
+    return;
+  }
+  const b = (req.body ?? {}) as { period?: unknown; month?: unknown };
+  const kind = b.period === "month" ? "month" : "full";
+  const period = reportPeriod(kind, typeof b.month === "string" ? b.month : undefined, kind === "full" ? await trackedFromOf(guildOf(req), userId) : null);
+  try {
+    const record = await buildConductRecord(guildOf(req), userId, period, hrName(req));
+    logger.info({ userId, period, hr: hrName(req), reportId: record.reportId, digest: record.digest }, "Conduct record generated");
+    res.setHeader("Cache-Control", "no-store");
+    res.json(record);
   } catch (err) {
     if ((err as Error).message === "Member not found.") res.status(404).json({ error: "Member not found." });
     else throw err;
