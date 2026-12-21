@@ -620,10 +620,6 @@ function RecordDocument({ r }: { r: Record }) {
       <div className="cr-sub">
         {r.period.label} · {r.period.fromLabel} to {r.period.toLabel} · All times {r.timezone}
       </div>
-      <div className="cr-conf">
-        Confidential. This record concerns one intern only and is prepared from the records held by CyArt's attendance system (DIS) and, where stated,
-        the Employee Management System (EMS). It may be shared with the intern named above. Each entry names the record it is taken from.
-      </div>
 
       {/* 1. Header */}
       <Section n="1" title="Identification">
