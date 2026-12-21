@@ -614,7 +614,7 @@ function RecordDocument({ r }: { r: Record }) {
   const emsClock = r.days.some((d) => d.ems);
   return (
     <article className="cr-paper">
-      <img className="cr-letterhead" src="/letterhead.png" alt="CyArt" />
+      <img className="cr-letterhead" src="/record-letterhead.png" alt="CyArt" />
       <div className="cr-kicker">Intern conduct and attendance record</div>
       <h1 className="cr-title">{r.intern.name}</h1>
       <div className="cr-sub">
