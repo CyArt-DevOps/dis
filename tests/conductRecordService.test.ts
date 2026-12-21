@@ -62,6 +62,11 @@ const prisma = {
   voiceSession: { findMany: async () => [] },
   downtimeCredit: { findMany: async () => [] },
   leaveRequest: { findMany: async () => [] },
+  meetingAttendance: {
+    findMany: async () => [
+      { id: 1, meetingId: 40, status: "absent", actualJoinAt: null, minutesLate: 0, secondsAttended: 0, leaveStatus: null, meeting: { title: "Pod sync", startAt: new Date("2026-12-09T06:30:00Z"), durationMin: 30, mandatory: true, source: "dis" } },
+    ],
+  },
   warn: { findMany: async () => [{ id: 15, externalUid: "u15", dmChannelId: null, dmMessageId: null }, { id: 12, externalUid: "u12", dmChannelId: "c", dmMessageId: "m" }] },
 };
 vi.mock("../src/core/db.js", () => ({ prisma }));
@@ -87,6 +92,8 @@ describe("buildConductRecord for an ended internship", () => {
     expect(r.terminations[0]!.removal).toBe("Removed from the Discord server.");
     expect(r.warnings.rows.map((w) => w.id)).toEqual([12, 15]);
     expect(r.deadlines.available).toBe(false);
+    expect(r.meetings.totals).toMatchObject({ total: 1, absent: 1 });
+    expect(r.summary.facts.some((f) => f.startsWith("Meetings in the period: 1; present 0, late 0, left early 0, absent 1"))).toBe(true);
     expect(r.intern.emsId).toBeNull();
     expect(r.digest).toMatch(/^[0-9a-f]{64}$/);
     expect(r.reportId).toBe("CR-1-20261201-20261211-202612211130");

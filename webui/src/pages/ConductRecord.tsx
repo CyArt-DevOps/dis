@@ -160,6 +160,10 @@ interface Record {
   };
   days: DayRow[];
   leave: LeaveRow[];
+  meetings: {
+    rows: { ref: string; title: string; at: string; mandatory: boolean; status: string; statusLabel: string; joined: string; attended: string; note: string | null }[];
+    totals: { total: number; present: number; late: number; leftEarly: number; absent: number; excused: number };
+  };
   holidays: { day: string; name: string }[];
   terminations: TerminationRow[];
   former: { at: string; reason: string | null } | null;
@@ -248,6 +252,40 @@ function Legend({ items }: { items: DayStatus[] }) {
 }
 
 // ------------------------------------------------------------------- charts
+
+const MEETING_COLOR: { [k: string]: string } = {
+  present: "#0aac23",
+  late: "#fbb315",
+  left_early: "#f18a59",
+  absent: "#dc3c3d",
+  excused: "#4f7fd9",
+};
+
+/** Meeting outcomes as one segmented bar, each segment labelled with its count below. */
+function MeetingBar({ t }: { t: { total: number; present: number; late: number; leftEarly: number; absent: number; excused: number } }) {
+  const parts = [
+    { k: "present", label: "Present", v: t.present },
+    { k: "late", label: "Late", v: t.late },
+    { k: "left_early", label: "Left early", v: t.leftEarly },
+    { k: "absent", label: "Absent", v: t.absent },
+    { k: "excused", label: "Excused", v: t.excused },
+  ];
+  return (
+    <div style={{ margin: "4px 0 8px", breakInside: "avoid" }}>
+      <div style={{ display: "flex", gap: 2, height: 12, borderRadius: 4, overflow: "hidden" }} aria-hidden>
+        {parts.filter((p) => p.v).map((p) => (
+          <div key={p.k} style={{ flex: p.v, background: MEETING_COLOR[p.k] }} title={`${p.label}: ${p.v}`} />
+        ))}
+      </div>
+      <div className="cr-legend" style={{ marginTop: 4 }}>
+        {parts.map((p) => (
+          <span key={p.k}><span className="cr-dot" style={{ background: MEETING_COLOR[p.k] }} />{p.label} {p.v}</span>
+        ))}
+        <span>of {t.total} meeting(s)</span>
+      </div>
+    </div>
+  );
+}
 
 /** Daily hours: voice time (solid) and downtime credit (hatched) per day, against the day's requirement (dashed). */
 function HoursChart({ days }: { days: DayRow[] }) {
@@ -909,8 +947,37 @@ function RecordDocument({ r }: { r: Record }) {
         ) : null}
       </Section>
 
-      {/* 8. Termination */}
-      <Section n="8" title="Termination">
+      {/* 8. Meetings */}
+      <Section n="8" title="Meetings" lead="Every meeting the intern was expected at in the period, as the meeting tracker recorded it (join time and time in the meeting's voice channel during its scheduled length).">
+        {r.meetings.rows.length ? (
+          <>
+            <MeetingBar t={r.meetings.totals} />
+            <table className="cr-table">
+              <thead><tr><th>Ref</th><th>Meeting</th><th>Scheduled</th><th>Outcome</th><th>Joined</th><th className="r">Attended</th></tr></thead>
+              <tbody>
+                {r.meetings.rows.map((m) => (
+                  <tr key={m.ref}>
+                    <td className="nowrap cr-ref">{m.ref}</td>
+                    <td>{m.title}{m.mandatory ? "" : <div className="cr-ref">optional</div>}</td>
+                    <td>{m.at}</td>
+                    <td>
+                      <span className="cr-tag"><span className="cr-dot" style={{ background: MEETING_COLOR[m.status] ?? "#c9ced6" }} />{m.statusLabel}</span>
+                      {m.note ? <div className="cr-ref">{m.note}</div> : null}
+                    </td>
+                    <td>{m.joined}</td>
+                    <td className="r nowrap">{m.attended}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : (
+          <div className="cr-missing">No meetings were recorded for the intern in the period.</div>
+        )}
+      </Section>
+
+      {/* 9. Termination */}
+      <Section n="9" title="Termination">
         {r.terminations.length ? (
           r.terminations.map((tm) => (
             <div key={tm.id} className="cr-warn">

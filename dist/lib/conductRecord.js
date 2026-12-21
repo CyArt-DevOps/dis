@@ -297,6 +297,39 @@ export function warningRow(w, p, dayText, ems, now, opts = {}) {
 export function isIssued(status) {
     return status !== "proposed" && status !== "dismissed";
 }
+export const MEETING_STATUS_LABEL = {
+    present: "Present",
+    late: "Late",
+    left_early: "Left early",
+    absent: "Absent",
+    excused: "Excused",
+};
+/** One meeting as the attendance tracker recorded it for this intern (MeetingAttendance). */
+export function meetingRow(m) {
+    const mins = Math.round(m.secondsAttended / 60);
+    return {
+        ref: `Meeting #${m.meetingId}`,
+        title: m.title,
+        at: fmtInstant(m.startAt),
+        day: m.startAt.toISOString(),
+        mandatory: m.mandatory,
+        status: m.status,
+        statusLabel: MEETING_STATUS_LABEL[m.status] ?? m.status,
+        joined: m.actualJoinAt ? `${istClock(m.actualJoinAt)} IST${m.minutesLate > 0 ? `, ${m.minutesLate} min after the start` : ""}` : "Did not join",
+        attended: `${mins} of ${m.durationMin} min`,
+        note: m.status === "excused"
+            ? m.leaveStatus === "approved"
+                ? "Excused: covered by approved leave."
+                : "Excused."
+            : m.source === "ems"
+                ? "Scheduled in EMS."
+                : null,
+    };
+}
+export function meetingTotals(rows) {
+    const n = (s) => rows.filter((r) => r.status === s).length;
+    return { total: rows.length, present: n("present"), late: n("late"), leftEarly: n("left_early"), absent: n("absent"), excused: n("excused") };
+}
 export function terminationRow(t) {
     const warnIds = (t.warnIds ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
     return {
@@ -349,6 +382,10 @@ export function summaryOf(s) {
         facts.push(`${plural(t.lateDays, "day")} with a first login after the applicable cutoff.`);
     if (t.shortDays)
         facts.push(`${plural(t.shortDays, "day")} below the required hours while present.`);
+    if (s.meetings?.total) {
+        const m = s.meetings;
+        facts.push(`Meetings in the period: ${m.total}; present ${m.present}, late ${m.late}, left early ${m.leftEarly}, absent ${m.absent}, excused ${m.excused}.`);
+    }
     if (t.leaveDays)
         facts.push(`${plural(t.leaveDays, "day")} covered by approved leave and ${plural(t.holidays, "public holiday")} excluded from attendance.`);
     return { status, outcome, rule, facts };

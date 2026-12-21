@@ -293,3 +293,20 @@ describe("rule breached", () => {
     expect(lib.ruleBreached("conduct", "ems", P)).toBe("As stated in the EMS warning text (EMS strictness ladder).");
   });
 });
+
+describe("meetings", () => {
+  const base = {
+    attendanceId: 1, meetingId: 40, title: "Pod sync", startAt: new Date("2026-12-09T06:30:00Z"), durationMin: 30, mandatory: true,
+    source: "dis", status: "late", actualJoinAt: new Date("2026-12-09T06:42:00Z"), minutesLate: 12, secondsAttended: 1080, leaveStatus: null,
+  };
+  it("states the join time, lateness and time attended", () => {
+    const m = lib.meetingRow(base);
+    expect(m).toMatchObject({ ref: "Meeting #40", at: "09 Dec 2026, 12:00 IST", statusLabel: "Late", joined: "12:12 IST, 12 min after the start", attended: "18 of 30 min", note: null });
+  });
+  it("names an excusal by leave and counts outcomes", () => {
+    const ex = lib.meetingRow({ ...base, status: "excused", actualJoinAt: null, minutesLate: 0, secondsAttended: 0, leaveStatus: "approved" });
+    expect(ex.joined).toBe("Did not join");
+    expect(ex.note).toBe("Excused: covered by approved leave.");
+    expect(lib.meetingTotals([lib.meetingRow(base), ex])).toEqual({ total: 2, present: 0, late: 1, leftEarly: 0, absent: 0, excused: 1 });
+  });
+});

@@ -8,7 +8,7 @@ import { holidayMap } from "./holidays.js";
 import { leaveDays } from "./manualLeave.js";
 import { autoWarnOff, getAutoWarn } from "./autoWarn.js";
 import { fetchEmsRecord } from "./emsRecord.js";
-import { attendanceTotals, dayRow, firstSessionOf, fmtDayKey, fmtInstant, hm, isIssued, leaveRow, recordDigest, reportIdOf, summaryOf, terminationRow, warningRow, } from "../lib/conductRecord.js";
+import { attendanceTotals, dayRow, firstSessionOf, fmtDayKey, fmtInstant, hm, isIssued, leaveRow, meetingRow, meetingTotals, recordDigest, reportIdOf, summaryOf, terminationRow, warningRow, } from "../lib/conductRecord.js";
 const STRIKE_KIND = {
     absent: "Absent",
     no_plan_eod: "No plan / EOD",
@@ -94,7 +94,7 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
     const settled = settledNow < to ? settledNow : to;
     const rangeStart = tzDayStartUtc(from);
     const rangeEnd = tzDayStartUtc(shiftDayKey(to, 1));
-    const [calendar, sessions, credits, leaves, holidays, warns, warnRows, autoWarn, ems] = await Promise.all([
+    const [calendar, sessions, credits, leaves, holidays, warns, warnRows, autoWarn, ems, meetingRows] = await Promise.all([
         buildCalendars(guildId, { userId }, from, to).then((c) => c[0] ?? null),
         prisma.voiceSession.findMany({
             where: { guildId, userId, joinedAt: { lt: rangeEnd }, OR: [{ leftAt: null }, { leftAt: { gt: new Date(rangeStart.getTime() - 86400_000) } }] },
@@ -113,6 +113,21 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         prisma.warn.findMany({ where: { guildId, userId }, select: { id: true, externalUid: true, dmChannelId: true, dmMessageId: true } }),
         getAutoWarn(),
         (opts.ems ?? fetchEmsRecord)(userId, from, to),
+        // Meetings the tracker recorded for this intern; cancelled meetings carry no attendance verdict.
+        prisma.meetingAttendance.findMany({
+            where: { userId, scheduledStart: { gte: rangeStart, lt: rangeEnd }, meeting: { guildId, status: { not: "cancelled" } } },
+            orderBy: { scheduledStart: "asc" },
+            select: {
+                id: true,
+                meetingId: true,
+                status: true,
+                actualJoinAt: true,
+                minutesLate: true,
+                secondsAttended: true,
+                leaveStatus: true,
+                meeting: { select: { title: true, startAt: true, durationMin: true, mandatory: true, source: true } },
+            },
+        }),
     ]);
     if (!calendar)
         throw new Error("Member not found.");
@@ -192,6 +207,21 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
     // --------------------------------------------------------------- leave
     const botId = env.DISCORD_CLIENT_ID ?? null;
     const leave = leaves.map((l) => leaveRow(l, leaveDays(l), botId));
+    const meetingList = meetingRows.map((m) => meetingRow({
+        attendanceId: m.id,
+        meetingId: m.meetingId,
+        title: m.meeting.title,
+        startAt: m.meeting.startAt,
+        durationMin: m.meeting.durationMin,
+        mandatory: m.meeting.mandatory,
+        source: m.meeting.source,
+        status: m.status,
+        actualJoinAt: m.actualJoinAt,
+        minutesLate: m.minutesLate,
+        secondsAttended: m.secondsAttended,
+        leaveStatus: m.leaveStatus,
+    }));
+    const meetings = { rows: meetingList, totals: meetingTotals(meetingList) };
     // ------------------------------------------------------------ summary
     const totals = attendanceTotals(days);
     const terms = terminations.map(terminationRow);
@@ -207,6 +237,7 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         enforcementMode: e.mode,
         totals,
         generatedAt: now,
+        meetings: meetings.totals,
     });
     // ----------------------------------------------------------- deadlines
     const deadlines = ems.available && ems.tasks
@@ -281,6 +312,7 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         days,
         warnings: rows,
         leave,
+        meetings: meetingList,
         terminations: terms,
         deadlines: deadlines.rows,
     };
@@ -314,6 +346,7 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         deadlines,
         days,
         leave,
+        meetings,
         holidays: holidayRows,
         terminations: terms,
         former: member.status === "former" ? { at: fmtInstant(member.formerAt), reason: member.formerReason } : null,
