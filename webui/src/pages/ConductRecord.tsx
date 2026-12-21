@@ -943,7 +943,7 @@ function RecordDocument({ r }: { r: Record }) {
             <h3 className="cr-h3">Public holidays excluded from attendance</h3>
             <table className="cr-table">
               <thead>
-                <tr><th>Reason</th><th>Date</th><th>Reason</th><th>Date</th></tr>
+                <tr><th>Reason</th><th>Date</th><th className="cr-pair">Reason</th><th>Date</th></tr>
               </thead>
               <tbody>
                 {Array.from({ length: Math.ceil(r.holidays.length / 2) }, (_, i) => {
@@ -954,7 +954,7 @@ function RecordDocument({ r }: { r: Record }) {
                     <tr key={left.day}>
                       <td>{left.name}</td>
                       <td className="nowrap">{when(left.day)}</td>
-                      <td>{right?.name ?? ""}</td>
+                      <td className="cr-pair">{right?.name ?? ""}</td>
                       <td className="nowrap">{right ? when(right.day) : ""}</td>
                     </tr>
                   );

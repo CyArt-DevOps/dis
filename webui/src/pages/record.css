@@ -121,6 +121,9 @@ table.cr-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margi
 .cr-table tbody tr:nth-child(even) td { background: #fafbfc; }
 .cr-table thead { display: table-header-group; }
 .cr-table .r { text-align: right; font-variant-numeric: tabular-nums; }
+/* Bold rule between the two Reason | Date pairs of the holiday table. */
+.cr-table th.cr-pair { border-left: 2px solid #9ca3af; }
+.cr-table td.cr-pair { border-left: 2px solid #111827; }
 .cr-table .nowrap { white-space: nowrap; }
 
 .cr-tag { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; white-space: nowrap; }
