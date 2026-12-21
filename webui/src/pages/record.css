@@ -66,7 +66,8 @@
   print-color-adjust: exact;
 }
 .cr-paper * { box-sizing: border-box; }
-.cr-letterhead { display: block; width: calc(100% + 28mm); margin: -14mm -14mm 6mm; }
+/* Cropped to its inked area: logo on the content's left edge, contact details on its right edge. */
+.cr-letterhead { display: block; width: 100%; height: auto; margin: 0 0 6mm; }
 .cr-kicker { color: var(--brand); font-size: 8pt; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
 .cr-title { color: var(--ink); font-size: 19pt; font-weight: 700; margin: 2px 0 2px; letter-spacing: -0.01em; }
 .cr-sub { color: var(--muted); font-size: 9pt; }
@@ -159,5 +160,4 @@ table.cr-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; margi
   .cr-backdrop { background: #fff; padding: 0; }
   .cr-toolbar, .cr-foot-screen { display: none !important; }
   .cr-paper { box-shadow: none; max-width: none; padding: 0; font-size: 9.5pt; }
-  .cr-letterhead { width: 100%; margin: 0 0 5mm; }
 }

@@ -1016,10 +1016,6 @@ function RecordDocument({ r }: { r: Record }) {
           <br />
           This is a computer-generated record and requires no signature. The digest identifies this copy of the record's data.
         </div>
-      <div className="cr-foot-screen">
-        <span>{r.reportId}</span>
-        <span>Use "Download PDF" and choose Save as PDF; page numbers are added on print.</span>
-      </div>
     </article>
   );
 }
