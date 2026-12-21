@@ -948,49 +948,11 @@ function RecordDocument({ r }: { r: Record }) {
         )}
       </Section>
 
-      {/* 9. Appendix */}
-      <Section n="A" title="Appendix: rules applied and how the data was recorded" newPage>
-        <h3 className="cr-h3">A.1 Attendance rules (DIS configuration at generation time)</h3>
-        <table className="cr-table">
-          <thead><tr><th>Rule</th><th>As configured</th><th>Setting</th></tr></thead>
-          <tbody>
-            {r.policy.attendance.map((p) => (
-              <tr key={p.label}><td>{p.label}</td><td>{p.value}</td><td className="cr-ref">{p.source}</td></tr>
-            ))}
-          </tbody>
-        </table>
-        <h3 className="cr-h3">A.2 Warnings and enforcement (DIS configuration)</h3>
-        {ems ? <p className="cr-lead">The DIS warning limit and short-day rule below are not applied to this intern: the EMS strictness ladder (A.3) governs the project.</p> : null}
-        <table className="cr-table">
-          <thead><tr><th>Rule</th><th>As configured</th><th>Setting</th></tr></thead>
-          <tbody>
-            {r.policy.enforcement.map((p) => (
-              <tr key={p.label}><td>{p.label}</td><td>{p.value}</td><td className="cr-ref">{p.source}</td></tr>
-            ))}
-          </tbody>
-        </table>
-        <h3 className="cr-h3">A.3 EMS strictness ladder</h3>
-        {r.policy.ladder.available ? (
-          <>
-            <ol className="cr-ul">{r.policy.ladder.rules.map((x) => <li key={x}>{x}</li>)}</ol>
-            <p className="cr-lead">{r.policy.ladder.note}</p>
-          </>
-        ) : (
-          <div className="cr-missing">{r.policy.ladder.note}</div>
-        )}
-        <h3 className="cr-h3">A.4 How the data was recorded</h3>
-        <ul className="cr-ul">{r.policy.recording.map((x) => <li key={x}>{x}</li>)}</ul>
-        <h3 className="cr-h3">A.5 Data sources at generation time</h3>
-        <ul className="cr-ul">
-          <li>DIS database: Member, Attendance, VoiceSession, DowntimeWindow / DowntimeCredit, Warn / WarnNote, LeaveRequest, Holiday, Termination.</li>
-          <li>EMS: {r.ems.note}</li>
-        </ul>
-        <div className="cr-sign">
+      <div className="cr-sign">
           Generated {r.generatedAt} by {r.generatedBy} at the request of {r.requestedBy}. Report id {r.reportId}. Digest {r.digest.slice(0, 16)}…
           <br />
           This is a computer-generated record and requires no signature. The digest identifies this copy of the record's data.
         </div>
-      </Section>
       <div className="cr-foot-screen">
         <span>{r.reportId}</span>
         <span>Use "Download PDF" and choose Save as PDF; page numbers are added on print.</span>

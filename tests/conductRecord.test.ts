@@ -285,3 +285,11 @@ describe("EMS record", () => {
     expect(odd).toEqual({ available: false, reason: "EMS answered in an unexpected format." });
   });
 });
+
+describe("rule breached", () => {
+  it("names the hours rule only for the attendance sweep; staff warnings point to their own text", () => {
+    expect(lib.ruleBreached("hours", "auto", P)).toMatch(/^Attendance rule: join voice by 14:00 IST/);
+    expect(lib.ruleBreached("hours", "manual", P)).toBe("As stated in the warning text (category recorded by staff: attendance).");
+    expect(lib.ruleBreached("conduct", "ems", P)).toBe("As stated in the EMS warning text (EMS strictness ladder).");
+  });
+});

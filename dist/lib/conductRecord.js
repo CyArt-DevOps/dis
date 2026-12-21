@@ -175,13 +175,14 @@ const SOURCE_LABEL = {
     ems: "EMS (mirrored to DIS)",
 };
 export function ruleBreached(kind, source, p) {
-    // An EMS mirror's kind is a default, not EMS's rule: the warning text and the EMS ladder (Appendix A.3) say which rule.
+    // An EMS mirror's kind is a default, not EMS's rule: the warning text says which rule.
     if (source === "ems")
-        return "As stated in the EMS warning text; EMS applies its strictness ladder rules (Appendix A.3).";
+        return "As stated in the EMS warning text (EMS strictness ladder).";
     if (kind === "hours") {
+        // Only the attendance sweep issues on the hours rule itself; a staff-issued warning only carries the category staff picked.
         return source === "auto"
             ? `Attendance rule: join voice by ${p.loginBy} IST and serve at least ${p.minHours} hours on each working day; ${p.consecutiveShortDays} consecutive working days below the requirement produce one warning.`
-            : `Attendance rule: join voice by ${p.loginBy} IST and serve at least ${p.minHours} hours on each working day.`;
+            : "As stated in the warning text (category recorded by staff: attendance).";
     }
     if (kind === "conduct")
         return "Conduct rule, as stated in the warning text.";
@@ -335,8 +336,8 @@ export function summaryOf(s) {
         outcome = `The internship is active as of ${fmtInstant(s.generatedAt)}. ${plural(s.standing, "standing warning")} ${s.standing === 1 ? "is" : "are"} on the DIS record, against a limit of ${s.strikeLimit}.`;
     }
     const rule = s.emsLadder
-        ? "Warnings and terminations for this intern's project are administered by the EMS strictness ladder; DIS automatic warnings and the DIS warning limit do not apply to the project. The ladder rules are set out in Appendix A.3."
-        : `Under the DIS enforcement rule, ${s.strikeLimit} standing warnings lead to termination for non-compliance (enforcement mode: ${s.enforcementMode}). See Appendix A.`;
+        ? "Warnings and terminations for this intern's project are administered by the EMS strictness ladder; DIS automatic warnings and the DIS warning limit do not apply to the project."
+        : `Under the DIS enforcement rule, ${s.strikeLimit} standing warnings lead to termination for non-compliance (enforcement mode: ${s.enforcementMode}).`;
     const facts = [];
     if (t.workingDays) {
         facts.push(`${plural(t.workingDays, "working day")} settled in the period: requirements met on ${t.completed} (${t.attendancePct}%), partly met on ${t.partial}, absent on ${t.absent}.`);
