@@ -191,7 +191,7 @@ export function ruleBreached(kind, source, p) {
  * One issued warning, with what DIS recorded about its delivery and acknowledgement.
  * `dayText` gives the recorded attendance for an evidence day (null when the day is outside the record).
  */
-export function warningRow(w, p, dayText, ems, now) {
+export function warningRow(w, p, dayText, ems, now, opts = {}) {
     const standing = w.strikeNumber !== null;
     const evidence = w.days.map((day) => ({ day, text: dayText(day) ?? "Outside the period of this record." }));
     const delivery = [];
@@ -201,6 +201,11 @@ export function warningRow(w, p, dayText, ems, now) {
             const at = ems.reachedAt ?? { dm: null, thread: null, email: null };
             const step = (label, st, when) => `${label}: ${st ? (st === "sent" ? "delivered" : st) : "not attempted"}${when ? ` (${fmtInstant(new Date(when))})` : ""}`;
             delivery.push(`EMS delivery ladder (EMS warning #${ems.id}): ${step("Discord DM", ems.reached.dm, at.dm)}; ${step("private thread", ems.reached.thread, at.thread)}; ${step("email", ems.reached.email, at.email)}.`);
+            if (ems.emsNote)
+                delivery.push(`EMS note on this warning (written by EMS or staff): "${ems.emsNote}"`);
+        }
+        else if (opts.emsAvailable) {
+            delivery.push("EMS returned no matching warning for this mirror, so its delivery trail (DM, private thread, email) is not shown.");
         }
         else {
             delivery.push("The EMS delivery trail (DM, private thread, email) was not available from EMS when this record was generated.");
@@ -260,9 +265,12 @@ export function warningRow(w, p, dayText, ems, now) {
                 : w.status === "dm-failed"
                     ? "Standing; delivery failed"
                     : "Standing";
-    const explanation = ems?.employeeResponse
-        ? `Recorded in EMS: "${ems.employeeResponse}"`
-        : "No explanation from the intern is recorded in DIS" + (w.source === "ems" && !ems ? " (EMS records were not available)." : ".");
+    // Explanations are kept per strike day in EMS, not per warning: they are listed once, in the section's explanations table.
+    const explanation = opts.emsExplanations
+        ? "No explanation is recorded against this warning itself. The explanations the intern submitted in EMS are listed after the warnings."
+        : opts.emsAvailable
+            ? "No explanation from the intern is recorded in DIS or EMS for this period."
+            : "No explanation from the intern is recorded in DIS" + (w.source === "ems" ? " (EMS records were not available)." : ".");
     return {
         id: w.id,
         ref: `Warn #${w.id}`,

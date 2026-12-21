@@ -9,22 +9,65 @@ import { leaveDays } from "./manualLeave.js";
 import { autoWarnOff, getAutoWarn } from "./autoWarn.js";
 import { fetchEmsRecord } from "./emsRecord.js";
 import { attendanceTotals, dayRow, firstSessionOf, fmtDayKey, fmtInstant, hm, isIssued, leaveRow, recordDigest, reportIdOf, summaryOf, terminationRow, warningRow, } from "../lib/conductRecord.js";
+const STRIKE_KIND = {
+    absent: "Absent",
+    no_plan_eod: "No plan / EOD",
+    meeting_noshow: "Missed a mandatory meeting",
+    late_clockin: "Late clock-in",
+    not_in_vc: "Not in the assigned voice channel",
+    short_hours: "Short hours in voice",
+    low_quality: "Low-quality plan / EOD",
+    meeting_left_early: "Left a meeting early",
+};
+function explanationRow(x) {
+    const decision = x.status === "accepted" || x.status === "approved"
+        ? "Accepted; the strike was excused"
+        : x.status === "rejected"
+            ? "Not accepted"
+            : x.status === "pending" || !x.status
+                ? "Awaiting a decision"
+                : x.status;
+    return {
+        ref: `EMS strike ${x.id}`,
+        day: fmtDayKey(x.day),
+        kind: STRIKE_KIND[x.kind] ?? x.kind,
+        text: x.text,
+        submittedAt: x.at ? fmtInstant(new Date(x.at)) : "Not recorded",
+        decision: x.strikeStatus === "voided" ? `${decision} (strike voided)` : decision,
+    };
+}
 function localTimeOn(day, hhmm) {
     const [h, m] = hhmm.split(":").map(Number);
     return new Date(tzDayStartUtc(day).getTime() + ((h ?? 0) * 60 + (m ?? 0)) * 60_000);
 }
-function deadlineRow(t, now) {
+/**
+ * One task against its deadline. Missed = the lead recorded "not completed" at the deadline, or a recorded
+ * submission came after the (extended) deadline, or the deadline passed with the task neither completed nor submitted.
+ */
+export function deadlineRow(t, now) {
     const due = new Date(t.extendedTo ?? t.dueAt);
     const submitted = t.submittedAt ? new Date(t.submittedAt) : null;
-    const missed = submitted ? submitted > due : now > due;
+    const done = t.status === "completed" || t.outcome === "received";
+    const missed = t.outcome === "not_completed" || (submitted ? submitted > due : !done && now > due);
+    const outcomeText = t.outcome === "received"
+        ? `Work received at the deadline (recorded ${t.outcomeAt ? fmtInstant(new Date(t.outcomeAt)) : "time not recorded"})`
+        : t.outcome === "not_completed"
+            ? `Recorded as not completed at the deadline${t.outcomeAt ? ` (${fmtInstant(new Date(t.outcomeAt))})` : ""}${t.outcomeNote ? `: ${t.outcomeNote}` : ""}`
+            : null;
     return {
         ref: `EMS task ${t.id}`,
         title: t.title,
         kind: t.kind ?? null,
         due: fmtInstant(new Date(t.dueAt)),
-        submitted: submitted ? `${fmtInstant(submitted)}${submitted > due ? ", after the deadline" : ""}` : "Not submitted",
+        submitted: submitted
+            ? `${fmtInstant(submitted)}${submitted > due ? ", after the deadline" : ""}`
+            : done
+                ? "Completed; no submission time recorded"
+                : now > due
+                    ? "Not submitted"
+                    : "Not yet due",
         extension: t.extendedTo ? `Extended to ${fmtInstant(new Date(t.extendedTo))}${t.extensionReason ? `: ${t.extensionReason}` : ""}` : "No extension recorded",
-        status: t.status,
+        status: outcomeText ?? `Task status in EMS: ${t.status}`,
         missed,
     };
 }
@@ -114,7 +157,7 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
             session: firstSessionOf(d.firstJoinAt, tzDayStartUtc(d.day), sessions),
             holidayName: holidays.get(d.day) ?? null,
             leaveId: leaveOn.get(d.day) ?? null,
-            ems: clk ? { clockIn: clk.clockIn ?? null, clockOut: clk.clockOut ?? null, seconds: clk.seconds ?? null } : null,
+            ems: clk ? { clockIn: clk.clockIn ?? null, clockOut: clk.clockOut ?? null, seconds: clk.seconds ?? null, lateByMinutes: clk.late ? clk.lateByMinutes ?? null : null } : null,
         });
     });
     const byDay = new Map(days.map((d) => [d.day, d]));
@@ -142,7 +185,7 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         .filter((w) => inPeriod(w.sentAt ?? w.createdAt) || w.days.some((d) => d >= from && d <= to))
         .map((w) => {
         const x = dmBy.get(w.id);
-        return warningRow({ ...w, externalUid: x?.externalUid ?? null, dmChannelId: x?.dmChannelId ?? null, dmMessageId: x?.dmMessageId ?? null }, policyRule, dayText, x?.externalUid ? emsByUid.get(x.externalUid) ?? null : null, now);
+        return warningRow({ ...w, externalUid: x?.externalUid ?? null, dmChannelId: x?.dmChannelId ?? null, dmMessageId: x?.dmMessageId ?? null }, policyRule, dayText, x?.externalUid ? emsByUid.get(x.externalUid) ?? null : null, now, { emsAvailable: ems.available, emsExplanations: ems.available ? ems.excuses?.length ?? 0 : 0 });
     });
     const mirrored = new Set(warnRows.map((w) => w.externalUid).filter(Boolean));
     const emsOnly = emsWarnings.filter((w) => !w.disUid || !mirrored.has(w.disUid));
@@ -262,7 +305,12 @@ export async function buildConductRecord(guildId, userId, period, requestedBy, o
         },
         intern,
         summary: { ...summary, standing: warns.strikes, strikeLimit: warns.strikeLimit, totals, governedBy: emsLadder ? "EMS strictness ladder" : "DIS enforcement" },
-        warnings: { rows, draftsExcluded: warns.warnings.filter((w) => !isIssued(w.status)).length, emsOnly },
+        warnings: {
+            rows,
+            draftsExcluded: warns.warnings.filter((w) => !isIssued(w.status)).length,
+            emsOnly,
+            explanations: ems.available && ems.excuses ? ems.excuses.map(explanationRow) : null,
+        },
         deadlines,
         days,
         leave,
