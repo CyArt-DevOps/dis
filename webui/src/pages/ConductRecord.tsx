@@ -885,12 +885,12 @@ function RecordDocument({ r }: { r: Record }) {
                     {d.halfDay ? <div className="cr-ref">half-day leave {d.halfDay.start}–{d.halfDay.end}</div> : null}
                     {d.holidayName ? <div className="cr-ref">{d.holidayName}</div> : null}
                   </td>
-                  <td className="r">{d.firstJoinClock ?? "-"}{d.carried ? "*" : ""}</td>
+                  <td className="r nowrap">{d.firstJoinClock ?? "-"}{d.carried ? "*" : ""}</td>
                   <td className="r">{d.cutoffClock}{d.loginExtraMin ? <div className="cr-ref">+{d.loginExtraMin} min outage</div> : null}</td>
-                  <td className="r">{d.minutesLate ? `${d.minutesLate} min` : "-"}</td>
-                  <td className="r">{hm(d.seconds)}</td>
-                  <td className="r">{st === "leave" || st === "holiday" ? "-" : hm(d.requiredSeconds)}</td>
-                  <td className="r">{d.creditSeconds ? hm(d.creditSeconds) : "-"}</td>
+                  <td className="r nowrap">{d.minutesLate ? `${d.minutesLate} min` : "-"}</td>
+                  <td className="r nowrap">{hm(d.seconds)}</td>
+                  <td className="r nowrap">{st === "leave" || st === "holiday" ? "-" : hm(d.requiredSeconds)}</td>
+                  <td className="r nowrap">{d.creditSeconds ? hm(d.creditSeconds) : "-"}</td>
                   {emsClock ? (
                     <td className="nowrap">
                       {d.ems ? `${istClock(d.ems.clockIn)}–${istClock(d.ems.clockOut)}` : "-"}
@@ -921,7 +921,7 @@ function RecordDocument({ r }: { r: Record }) {
                   <td className="nowrap cr-ref">Leave #{l.id}</td>
                   <td>{l.typeLabel}</td>
                   <td>{l.dates}<div className="cr-ref">requested {l.requestedAt}</div></td>
-                  <td className="r">{l.dayCount}</td>
+                  <td className="r nowrap">{l.dayCount}</td>
                   <td>
                     <div style={{ whiteSpace: "pre-wrap" }}>"{l.reason}"</div>
                     <div className="cr-ref">{l.reasonBy === "intern" ? "Given by the intern" : l.reasonBy === "ems" ? "As recorded in EMS" : "Entered by staff when granting"}{l.documentProvided ? " · supporting document provided" : ""}</div>
