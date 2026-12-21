@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ChannelType, PermissionFlagsBits } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags, PermissionFlagsBits, } from "discord.js";
 import { prisma } from "../core/db.js";
 import { logger } from "../core/logger.js";
 import { org } from "../config/loader.js";
@@ -97,6 +97,8 @@ function roleIds(guild, names) {
 }
 /** A reply to the intern in the ticket; `pingRoles` are mentioned under it (not in replays); `files` attached. */
 async function say(c, content, pingRoles = [], files = []) {
+    if (c.gated)
+        return queueDraft(c, content, pingRoles, files);
     if (!c.ch || !("send" in c.ch))
         return false;
     const roles = c.replay ? [] : roleIds(c.guild, pingRoles);
@@ -239,6 +241,11 @@ async function handleAlt(c, state, text) {
         return { ...state, step: "hr", text: all, note: reason };
     }
     // Project matches: the normal assignment (roles, saved profile, EMS "member.assigned" event).
+    if (c.gated) {
+        // Approval gate: the account changes only when Manager / HR approve the reply that announces it.
+        await queueDraft(c, MSG.altUpdated(where(outcome)), [], [], { args: { batch: outcome.batch, projectKey: outcome.key, moduleNum: outcome.module, podNum: outcome.pod }, where: where(outcome), from: outcome.from });
+        return { ...state, step: "answered", text: all, note: `update to ${where(outcome)} waits for approval` };
+    }
     const res = await assignRoles(gm, { batch: outcome.batch, projectKey: outcome.key, moduleNum: outcome.module, podNum: outcome.pod });
     if (res.missing.length)
         logger.warn({ ticket: c.ticket.id, missing: res.missing }, "Some roles for the account update do not exist");
@@ -349,7 +356,9 @@ async function load(guild, id) {
     const t = await prisma.ticket.findUnique({ where: { id } });
     if (!t || t.guildId !== guild.id || t.status !== "open")
         return null;
-    return { guild, ticket: { id: t.id, openerId: t.openerId, channelId: t.channelId, subject: t.subject }, ch: await channelOf(guild, t.channelId), replay: await isReplay(id) };
+    const replay = await isReplay(id);
+    const gate = replay ? { gated: false, project: null } : await approvalGate(guild, t.openerId);
+    return { guild, ticket: { id: t.id, openerId: t.openerId, channelId: t.channelId, subject: t.subject }, ch: await channelOf(guild, t.channelId), replay, ...gate };
 }
 /**
  * Team Lead / Pod Rep says members are not working (flowchart 2026-12-13): the bot first shows who it understood
@@ -641,4 +650,151 @@ export async function onTicketChannelMessage(message) {
     }
     await handleTicketReply(message.guild, t.id, message.content);
 }
+/* ───────────────────────── Approval gate (user 2026-12-21) ─────────────────────────
+ * Projects that were already running before the automation (the last ~3 months) carry context the bot does not
+ * have, so its answers there could be wrong. For those, the bot never writes in the ticket by itself: each reply
+ * is posted as a draft in the staff approvals channel, and it reaches the intern only when a Manager or HR clicks
+ * "Approve and send". New projects (TICKET_NEW_PROJECTS: project keys or names, comma separated) are answered
+ * directly. Fails closed: no project on record, or the list empty → every reply needs approval.
+ * TICKET_APPROVAL=off switches the gate off (all tickets answered directly, as before).
+ * Account changes (alt_account) wait for the same click. Drafts live in BotSetting "ticketDraft:<key>".
+ */
+const DRAFT = "ticketDraft:";
+export const approvalOff = (env = process.env) => (env.TICKET_APPROVAL ?? "").trim().toLowerCase() === "off";
+/** Pure. Lower-cased keys / names of the projects that are answered without approval. */
+export const newProjects = (env = process.env) => (env.TICKET_NEW_PROJECTS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+/** Pure. A project (key and/or name) is a new one when either matches the list. */
+export const isNewProject = (project, list) => Boolean(project && list.length && [project.key, project.name].some((x) => x && list.includes(x.trim().toLowerCase())));
+/** The opener's project (roles first, then the saved profile) and whether replies need approval. Never throws. */
+export async function approvalGate(guild, openerId) {
+    if (approvalOff())
+        return { gated: false, project: null };
+    try {
+        const gm = await guild.members.fetch(openerId).catch(() => null);
+        const fromRoles = gm ? deriveMembership(gm).project : undefined;
+        let project = fromRoles ? { key: fromRoles.key, name: fromRoles.name } : null;
+        if (!project) {
+            const row = await prisma.member.findUnique({ where: { id: openerId }, select: { project: true } }).catch(() => null);
+            if (row?.project)
+                project = { key: org.projects.find((p) => p.name === row.project)?.key ?? null, name: row.project };
+        }
+        return { gated: !isNewProject(project, newProjects()), project: project?.name ?? project?.key ?? null };
+    }
+    catch {
+        return { gated: true, project: null };
+    }
+}
+function approvalsChannel(guild) {
+    const name = process.env.TICKET_APPROVAL_CHANNEL?.trim();
+    if (name) {
+        const ch = guild.channels.cache.find((x) => x.type === ChannelType.GuildText && x.name === name);
+        if (ch)
+            return ch;
+    }
+    return leaveApprovalsChannel(guild);
+}
+async function readDraft(key) {
+    const row = await prisma.botSetting.findUnique({ where: { key: `${DRAFT}${key}` } });
+    if (!row)
+        return null;
+    try {
+        return JSON.parse(row.value);
+    }
+    catch {
+        return null;
+    }
+}
+async function writeDraft(key, d) {
+    const value = JSON.stringify(d);
+    await prisma.botSetting.upsert({ where: { key: `${DRAFT}${key}` }, create: { key: `${DRAFT}${key}`, value }, update: { value } });
+}
+/** Pure. The text staff see: whose ticket, which project, the reply exactly as it would be sent. */
+export function draftText(d) {
+    const quoted = d.content.split("\n").map((l) => `> ${l}`).join("\n");
+    const lines = [
+        `📝 **Draft reply for Ticket #${d.ticketId}** (${d.subject.slice(0, 80)}) · <@${d.openerId}>${d.channelId ? ` · <#${d.channelId}>` : ""}`,
+        `Project: **${d.project ?? "not on record"}** (running project: a Manager or HR must approve before the intern sees this)`,
+        quoted,
+    ];
+    if (d.pingRoles.length)
+        lines.push(`On send, these roles are pinged in the ticket: ${d.pingRoles.join(", ")}`);
+    if (d.assign)
+        lines.push(`On send, the account is also updated to **${d.assign.where}** (matched the ${d.assign.from} record).`);
+    return lines.join("\n").slice(0, 1990);
+}
+/** The draft goes to staff instead of the ticket. Returns true when it was queued (the flow goes on as if sent). */
+async function queueDraft(c, content, pingRoles, files, assign) {
+    const ch = approvalsChannel(c.guild);
+    if (!ch) {
+        logger.warn({ ticket: c.ticket.id }, "Approvals channel missing; the draft ticket reply was not posted and the ticket stays with staff");
+        return false;
+    }
+    const key = `${c.ticket.id}-${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`;
+    await writeDraft(key, { ticketId: c.ticket.id, content, pingRoles, assign, status: "pending", at: new Date().toISOString() });
+    const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`ticketDraft:send:${key}`).setLabel("Approve and send").setStyle(ButtonStyle.Success), new ButtonBuilder().setCustomId(`ticketDraft:drop:${key}`).setLabel("Discard (staff handle it)").setStyle(ButtonStyle.Secondary));
+    const text = draftText({ ticketId: c.ticket.id, subject: c.ticket.subject, openerId: c.ticket.openerId, channelId: c.ch?.id ?? c.ticket.channelId, project: c.project, content, pingRoles, assign });
+    return ch
+        .send({ content: text, components: [row], allowedMentions: { parse: [] }, ...(files.length ? { files } : {}) })
+        .then(() => { logger.info({ ticket: c.ticket.id, key }, "Ticket reply held for approval"); return true; })
+        .catch((err) => { logger.warn({ err, ticket: c.ticket.id }, "Could not post the draft ticket reply"); return false; });
+}
+const draftId = (customId) => /^ticketDraft:(send|drop):([\w-]+)$/.exec(customId);
+/** Approve and send / Discard on a draft. Only Manager, HR, Founder or an administrator may click. */
+export const ticketDraftHandler = {
+    id: "ticket-draft",
+    ack: "self",
+    matches: (i) => i.isButton() && Boolean(draftId(i.customId)),
+    async handle(i) {
+        if (!i.isButton() || !i.guild)
+            return;
+        const m = draftId(i.customId);
+        if (!m)
+            return;
+        const [, choice, key] = m;
+        const member = await i.guild.members.fetch(i.user.id).catch(() => null);
+        if (!member || !isStaff(member)) {
+            await i.reply({ content: "Only a Manager or HR can approve ticket replies.", flags: MessageFlags.Ephemeral }).catch(() => { });
+            return;
+        }
+        await i.deferUpdate().catch(() => { });
+        const d = await readDraft(key);
+        if (!d || d.status !== "pending") {
+            await i.followUp({ content: "This draft was already handled.", flags: MessageFlags.Ephemeral }).catch(() => { });
+            return;
+        }
+        const base = i.message.content;
+        const stamp = (line) => i.message.edit({ content: `${base}\n\n${line}`.slice(0, 1990), components: [], allowedMentions: { parse: [] } }).catch(() => { });
+        if (choice === "drop") {
+            await writeDraft(key, { ...d, status: "dropped", by: i.user.id });
+            const s = await readTicketState(d.ticketId);
+            if (s)
+                await writeState(d.ticketId, { ...s, step: "stopped", note: "draft discarded by staff" });
+            await stamp(`🗑️ Discarded by <@${i.user.id}>. The bot steps aside; staff handle this ticket.`);
+            return;
+        }
+        const t = await prisma.ticket.findUnique({ where: { id: d.ticketId } });
+        const s = await readTicketState(d.ticketId);
+        if (!t || t.status !== "open" || s?.step === "stopped") {
+            await writeDraft(key, { ...d, status: "failed", by: i.user.id });
+            await stamp(`⚠️ Not sent: the ticket is closed, claimed or taken over by staff.`);
+            return;
+        }
+        const c = { guild: i.guild, ticket: { id: t.id, openerId: t.openerId, channelId: t.channelId, subject: t.subject }, ch: await channelOf(i.guild, t.channelId), replay: false, gated: false };
+        if (d.assign) {
+            const gm = await i.guild.members.fetch(t.openerId).catch(() => null);
+            if (!gm) {
+                await writeDraft(key, { ...d, status: "failed", by: i.user.id });
+                await stamp(`⚠️ Not sent: the intern is no longer in the server, so the account was not changed.`);
+                return;
+            }
+            const res = await assignRoles(gm, d.assign.args);
+            if (res.missing.length)
+                logger.warn({ ticket: t.id, missing: res.missing }, "Some roles for the approved account update do not exist");
+        }
+        const files = [...i.message.attachments.values()].map((a) => ({ attachment: a.url, name: a.name }));
+        const sent = await say(c, d.content, d.pingRoles, files);
+        await writeDraft(key, { ...d, status: sent ? "sent" : "failed", by: i.user.id });
+        await stamp(sent ? `✅ Approved and sent by <@${i.user.id}>${d.assign ? `; account updated to ${d.assign.where}` : ""}.` : `⚠️ Approved by <@${i.user.id}> but the bot could not post in the ticket; please reply there yourself.`);
+    },
+};
 //# sourceMappingURL=ticketAuto.js.map

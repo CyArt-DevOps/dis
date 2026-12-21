@@ -60,6 +60,7 @@ const lastSaid = () => (send.mock.calls.at(-1)?.[0] as { content: string } | und
 
 beforeEach(() => {
   process.env.TICKET_AUTO = "true";
+  process.env.TICKET_APPROVAL = "off"; // the approval gate has its own tests (ticketApproval.test.ts)
   process.env.TICKET_RAG = "true";
   settings.clear(); send.mockClear(); handleTicket.mockReset();
   setTicketClassifier({ classify: () => ({ intent: { id: "repo_access" }, also: [] }) } as never);

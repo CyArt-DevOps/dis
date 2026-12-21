@@ -111,4 +111,7 @@ export function stopOutbox() {
         clearInterval(timer);
     timer = null;
 }
+export function reportActivity(kind, userId, status, ref) {
+    void enqueueEvent("activity", { kind, userId, status: status ?? null, ref: ref == null ? null : String(ref), at: new Date().toISOString() });
+}
 //# sourceMappingURL=emsOutbox.js.map

@@ -5,6 +5,7 @@ import { parseDateTime, formatInTz } from "../lib/time.js";
 import { prisma } from "../core/db.js";
 import { finalizeDecision } from "../interactions/leave.js";
 import { HALF_DAY_STARTS, halfDayEnd } from "../lib/halfDay.js";
+import { reportActivity } from "../services/emsOutbox.js";
 import { checkHalfDayRequest, clipField, createLeaveRequest, leaveSpan, leaveTitle, listLeaves, pendingLeaves, validateLeave, LEAVE_TYPE_CHOICES, LEAVE_TYPES, } from "../services/leave.js";
 // Direct staff grant covers a whole date range, so exam leave (which needs the
 // timetable + per-day picker) and half days (a window) go through the request/approve flow.
@@ -185,6 +186,7 @@ export const leave = {
                     status: "pending",
                 },
             });
+            reportActivity("leave.requested", target.id, type, row.id);
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             await finalizeDecision(interaction, actor, row.id, true);
             return;

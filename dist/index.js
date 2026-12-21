@@ -42,7 +42,7 @@ import { connectDb, disconnectDb } from "./core/db.js";
 import { runShutdown } from "./core/shutdown.js";
 import { startDashboard, stopDashboard } from "./web/server.js";
 import { leaveOfferHandler, onLeaveChannelMessage, reviewPendingLeaves } from "./interactions/leaveAuto.js";
-import { onTicketChannelMessage } from "./interactions/ticketAuto.js";
+import { onTicketChannelMessage, ticketDraftHandler } from "./interactions/ticketAuto.js";
 import { startLeaveCloseSweep } from "./services/leaveChannelClose.js";
 /**
  * Apply pending migrations before the first query.
@@ -93,6 +93,7 @@ async function main() {
     for (const h of leaveHandlers)
         registry.registerHandler(h);
     registry.registerHandler(leaveOfferHandler);
+    registry.registerHandler(ticketDraftHandler);
     for (const h of tenureHandlers)
         registry.registerHandler(h);
     registry.registerHandler(projectWizardHandler);

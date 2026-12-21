@@ -67,6 +67,7 @@ const state = () => JSON.parse(settings.get("ticketAuto:7")!);
 
 beforeEach(() => {
   process.env.TICKET_AUTO = "true";
+  process.env.TICKET_APPROVAL = "off"; // the approval gate has its own tests (ticketApproval.test.ts)
   delete process.env.EMS_LETTERHEAD_PAGE;
   settings.clear();
   ticket.status = "open";

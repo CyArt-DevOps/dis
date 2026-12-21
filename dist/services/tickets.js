@@ -7,6 +7,7 @@ import { isFounder } from "../lib/rbac.js";
 import { ticketTypeToOffice } from "./meeting.js";
 import { baseTicketsCategory, pruneEmptyOverflow, ticketsCategoryWithRoom } from "./ticketCategory.js";
 import { findGhostTickets } from "./ticketGhosts.js";
+import { reportActivity } from "./emsOutbox.js";
 export const TICKET_IDS = {
     open: "ticket:open",
     openproject: "ticket:openproject", // direct project-support entry
@@ -252,6 +253,7 @@ export async function createTicket(guild, opener, type, subject, details, staffR
         await dropRow();
         throw e;
     }
+    reportActivity("ticket.opened", opener.id, type.key, row.id);
     const embed = new EmbedBuilder()
         .setTitle(`Ticket #${row.id} · ${type.label}`)
         .setColor(0x5865f2)
@@ -309,6 +311,7 @@ export async function closeTicket(guild, ticketId, closedBy) {
         where: { id: ticketId },
         data: { status: "closed", closedAt: new Date(), closedById: closedBy.id },
     });
+    reportActivity("ticket.closed", ticket.openerId, ticket.type, ticketId);
     const buffer = Buffer.from(`Ticket #${ticketId} · ${ticket.type} · ${ticket.subject}\nOpened by ${ticket.openerId}\nClosed by ${closedBy.user.tag}\n\n${transcript}`, "utf-8");
     await postLog(guild, "tickets", logEmbed("Ticket closed", 0xed4245)
         .setDescription(`#${ticketId} · ${ticket.subject}`)

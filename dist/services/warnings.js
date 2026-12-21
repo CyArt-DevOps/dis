@@ -9,7 +9,7 @@ import { shortStreak } from "../lib/streak.js";
 import { notifyMember } from "./notify.js";
 import { autoWarnOff, getAutoWarn } from "./autoWarn.js";
 import { ackFollowUp } from "../lib/warnAck.js";
-import { enqueueEvent } from "./emsOutbox.js";
+import { enqueueEvent, reportActivity } from "./emsOutbox.js";
 /**
  * Formal warnings and the three-strike rule.
  *
@@ -384,6 +384,7 @@ export async function terminateMember(guildId, userId, by) {
             error,
         },
     });
+    reportActivity("termination", userId);
     logger.info({ userId, kicked, error, by }, "Termination processed");
     return { kicked, error };
 }
@@ -568,12 +569,14 @@ export async function removeMemberForEms(guildId, userId, reason, by = "EMS") {
             await prisma.termination.create({
                 data: { guildId, userId, fullName: null, reason, warnIds: null, by: by.slice(0, 80), kicked: true, error: "Not in the server (already gone)." },
             });
+            reportActivity("termination", userId);
         }
         return { removed: true, alreadyGone: true, error: null };
     }
     if (!gm.kickable) {
         const error = "Bot lacks permission or role position to remove this member.";
         await prisma.termination.create({ data: { guildId, userId, fullName: null, reason, warnIds: null, by: by.slice(0, 80), kicked: false, error } });
+        reportActivity("termination", userId);
         return { removed: false, alreadyGone: false, error };
     }
     const member = await prisma.member.findUnique({ where: { id: userId }, select: { fullName: true } });
@@ -600,6 +603,7 @@ export async function removeMemberForEms(guildId, userId, reason, by = "EMS") {
     await prisma.termination.create({
         data: { guildId, userId, fullName: member?.fullName ?? null, reason, warnIds: null, by: by.slice(0, 80), kicked: removed, error },
     });
+    reportActivity("termination", userId);
     logger.info({ userId, removed, error, by }, "Member removed at EMS request");
     return { removed, alreadyGone: false, error };
 }

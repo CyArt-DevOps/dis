@@ -5,6 +5,7 @@ import { logger } from "../core/logger.js";
 import { formatDateInTz, formatDuration, formatInTz, inclusiveDaySpan } from "../lib/time.js";
 import { ticketsCategoryWithRoom } from "./ticketCategory.js";
 import { HALF_DAY_STARTS, halfDayEnd, halfDayLabel, halfWindowError, halfWindowUtc, leaveCoversAt, leaveLabel } from "../lib/halfDay.js";
+import { reportActivity } from "./emsOutbox.js";
 export const LEAVE_IDS = {
     approve: "leave:approve", // leave:approve:<id>
     reject: "leave:reject", // leave:reject:<id>
@@ -248,6 +249,7 @@ export async function createLeaveRequest(member, type, startAt, endAt, reason, h
             ...(half ? { halfDay: true, halfStart: half.start, halfEnd: half.end } : {}),
         },
     });
+    reportActivity("leave.requested", member.id, type, row.id);
     const title = leaveTitle({ type, halfDay: Boolean(half), halfStart: half?.start, halfEnd: half?.end });
     const V = PermissionFlagsBits.ViewChannel;
     const S = PermissionFlagsBits.SendMessages;
@@ -372,6 +374,7 @@ export async function decideLeave(id, approve, reviewerId, approvedDays) {
             approvedDays: stored,
         },
     });
+    reportActivity(approve ? "leave.approved" : "leave.rejected", row.userId, row.type, id);
     return {
         userId: row.userId,
         status,

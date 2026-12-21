@@ -71,6 +71,7 @@ const ASHA = "200000000000000001";
 
 beforeEach(() => {
   process.env.TICKET_AUTO = "true";
+  process.env.TICKET_APPROVAL = "off"; // the approval gate has its own tests (ticketApproval.test.ts)
   settings.clear();
   send.mockClear(); approvalsSend.mockClear(); resolveInactive.mockReset(); reportInactive.mockClear();
   teamOn = true;
