@@ -221,7 +221,9 @@ export type ComplianceStatus =
   | "in-progress" // today, on time, still accumulating — not a breach yet
   | "not-joined-yet" // today, login window still open
   | "untracked" // before attendance tracking started
-  | "off-day"; // not a configured working day
+  | "off-day"
+  | "former" // left; listed for the record, not judged
+  | "terminated"; // not a configured working day
 
 export interface ComplianceRow {
   userId: string;
@@ -238,6 +240,14 @@ export interface ComplianceRow {
   loginOnTime: boolean;
   metHours: boolean;
   status: ComplianceStatus;
+  /** Set when the internship is over; null for current members. */
+  ended: EndedInfo | null;
+}
+
+export interface EndedInfo {
+  kind: "former" | "terminated";
+  at: Date | null;
+  reason: string | null;
 }
 
 export interface ComplianceReport {
@@ -252,6 +262,36 @@ export interface ComplianceReport {
     minHours: number;
   };
   rows: ComplianceRow[];
+}
+
+/**
+ * Members whose internship was terminated and who are really gone. A termination
+ * the bot could not carry out leaves the person in the server, and someone who
+ * joined voice afterwards has come back: both are still current members.
+ */
+async function terminatedMembers(guildId: string): Promise<Map<string, EndedInfo>> {
+  const rows = await prisma.termination.findMany({
+    where: { guildId },
+    select: { userId: true, reason: true, createdAt: true, kicked: true, error: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const out = new Map<string, EndedInfo & { at: Date }>();
+  for (const t of rows) {
+    if (t.kicked || t.error === "Member is no longer in the server.") {
+      out.set(t.userId, { kind: "terminated", at: t.createdAt, reason: t.reason });
+    }
+  }
+  if (out.size === 0) return out;
+  const since = new Date(Math.min(...[...out.values()].map((t) => t.at.getTime())));
+  const later = await prisma.voiceSession.findMany({
+    where: { guildId, userId: { in: [...out.keys()] }, joinedAt: { gt: since } },
+    select: { userId: true, joinedAt: true },
+  });
+  for (const s of later) {
+    const t = out.get(s.userId);
+    if (t && s.joinedAt > t.at) out.delete(s.userId);
+  }
+  return out;
 }
 
 /**
@@ -280,9 +320,9 @@ export async function complianceForDay(
   // they must not be reported as absences.
   const untracked = Boolean(policy.trackingStartsOn && day < policy.trackingStartsOn);
 
-  const [members, attendance, sessions, lastSessions] = await Promise.all([
+  const [members, terminated, attendance, sessions, lastSessions] = await Promise.all([
     prisma.member.findMany({
-      where: { guildId, status: { not: "former" } },
+      where: { guildId }, // former interns included: listed with a tag, not judged
       select: {
         id: true,
         fullName: true,
@@ -291,8 +331,12 @@ export async function complianceForDay(
         project: true,
         module: true,
         pod: true,
+        status: true,
+        formerAt: true,
+        formerReason: true,
       },
     }),
+    terminatedMembers(guildId),
     prisma.attendance.findMany({
       where: { guildId, day },
       select: { userId: true, seconds: true },
@@ -358,8 +402,13 @@ export async function complianceForDay(
     // Only call it short once the window has closed and they've disconnected.
     const stillEarning = isToday && (live || now < windowEnd);
 
+    const ended: EndedInfo | null =
+      terminated.get(m.id) ??
+      (m.status === "former" ? { kind: "former", at: m.formerAt, reason: m.formerReason } : null);
+
     let status: ComplianceStatus;
-    if (untracked) status = "untracked";
+    if (ended) status = ended.kind;
+    else if (untracked) status = "untracked";
     else if (!workday) status = "off-day";
     else if (first === null && !creditOnly) status = isToday && now <= loginCutoff ? "not-joined-yet" : "absent";
     else if (loginOnTime && metHours) status = "compliant";
@@ -382,6 +431,7 @@ export async function complianceForDay(
       loginOnTime,
       metHours,
       status,
+      ended,
     };
   });
 

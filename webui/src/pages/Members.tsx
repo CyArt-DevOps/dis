@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import { ago, dayLabel, get, hm, timeOf, type ComplianceReport, type FilterOptions, type Scope } from "../api";
+import { ago, dateOf, dayLabel, get, hm, timeOf, type ComplianceReport, type FilterOptions, type Scope } from "../api";
 import { useAsync } from "../lib/useAsync";
 import { navigate } from "../lib/router";
 import { StatusChip, VIOLATION_STATUSES } from "../components/status";
 import { FilterBar } from "../components/FilterBar";
 import { Avatar, Badge, Card, Empty, ErrorNote, PageHeader, Segmented, Skeleton, Stat, StatStrip, cx } from "../components/ui";
 
-type View = "all" | "violations" | "good" | "live";
+type View = "all" | "violations" | "good" | "live" | "former";
 type SortKey = "name" | "served" | "first" | "status";
 
 /** Client-side scope match — /api/compliance returns the whole guild. */
@@ -17,7 +17,7 @@ function inScope(r: ComplianceReport["rows"][number], scope: Scope): boolean {
   if (scope.pod !== undefined && r.pod !== scope.pod) return false;
   if (scope.q) {
     const q = scope.q.toLowerCase();
-    const hay = [r.fullName, r.project, r.batch].filter(Boolean).join(" ").toLowerCase();
+    const hay = [r.fullName, r.project, r.batch, r.ended?.reason].filter(Boolean).join(" ").toLowerCase();
     if (!hay.includes(q)) return false;
   }
   return true;
@@ -33,6 +33,8 @@ const STATUS_ORDER: Record<string, number> = {
   compliant: 6,
   "off-day": 7,
   untracked: 8,
+  terminated: 9,
+  former: 10,
 };
 
 export function MembersPage({
@@ -53,8 +55,10 @@ export function MembersPage({
   const [sort, setSort] = useState<SortKey>("status");
 
   const scoped = useMemo(() => (data?.rows ?? []).filter((r) => inScope(r, scope)), [data, scope]);
+  const current = scoped.filter((r) => !r.ended);
+  const total = (data?.rows ?? []).filter((r) => !r.ended).length;
   const tally = { good: 0, breach: 0, live: 0, absent: 0, late: 0, short: 0 };
-  for (const r of scoped) {
+  for (const r of current) {
     if (r.status === "compliant") tally.good++;
     if (VIOLATION_STATUSES.includes(r.status)) tally.breach++;
     if (r.status === "absent") tally.absent++;
@@ -64,7 +68,7 @@ export function MembersPage({
   }
   const rows = scoped
     .filter((r) =>
-      view === "all" ? true : view === "violations" ? VIOLATION_STATUSES.includes(r.status) : view === "good" ? r.status === "compliant" : r.live
+      view === "all" ? true : view === "violations" ? VIOLATION_STATUSES.includes(r.status) : view === "good" ? r.status === "compliant" : view === "former" ? r.ended !== null : r.live && !r.ended
     )
     .sort((a, b) =>
       sort === "name"
@@ -73,7 +77,7 @@ export function MembersPage({
           ? b.seconds - a.seconds
           : sort === "first"
             ? (a.firstJoinAt ?? "~").localeCompare(b.firstJoinAt ?? "~")
-            : (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || a.fullName.localeCompare(b.fullName)
+            : (STATUS_ORDER[a.status] ?? 11) - (STATUS_ORDER[b.status] ?? 11) || a.fullName.localeCompare(b.fullName)
     );
 
   const Th = ({ k, label, right }: { k: SortKey; label: string; right?: boolean }) => (
@@ -105,12 +109,12 @@ export function MembersPage({
       {error ? <ErrorNote message={error} /> : null}
 
       <StatStrip cols={6}>
-        <Stat label="Following rules" value={tally.good} tone="good" hint={scoped.length ? `${Math.round((tally.good / scoped.length) * 100)}% of shown` : " "} />
+        <Stat label="Following rules" value={tally.good} tone="good" hint={current.length ? `${Math.round((tally.good / current.length) * 100)}% of current members` : " "} />
         <Stat label="Breaking rules" value={tally.breach} tone={tally.breach ? "bad" : undefined} hint="late, short or absent" />
         <Stat label="Absent" value={tally.absent} tone={tally.absent ? "bad" : undefined} hint="no voice presence" />
         <Stat label="Late logins" value={tally.late} tone={tally.late ? "warn" : undefined} hint={data ? `after ${data.policy.loginBy}` : " "} />
         <Stat label="Short hours" value={tally.short} tone={tally.short ? "warn" : undefined} hint={data ? `under ${data.policy.minHours}h` : " "} />
-        <Stat label="In voice now" value={tally.live} tone="info" hint={`${scoped.length} of ${data?.rows.length ?? 0} shown`} />
+        <Stat label="In voice now" value={tally.live} tone="info" hint={`${current.length} of ${total} current members`} />
       </StatStrip>
 
       {data && !data.workday ? (
@@ -130,6 +134,7 @@ export function MembersPage({
               { value: "violations", label: `Violations ${tally.breach}` },
               { value: "good", label: `Compliant ${tally.good}` },
               { value: "live", label: `Live ${tally.live}` },
+              { value: "former", label: `Former ${scoped.length - current.length}` },
             ]}
           />
           <span className="text-xs text-dim">Click a member to open their full profile</span>
@@ -174,9 +179,13 @@ export function MembersPage({
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 truncate font-medium">
                               {r.fullName}
-                              {r.live ? <Badge tone="good" dot>live</Badge> : null}
+                              {r.ended ? (
+                                <Badge tone={r.ended.kind === "terminated" ? "bad" : "neutral"}>{r.ended.kind === "terminated" ? "Terminated Intern" : "Former Intern"}</Badge>
+                              ) : r.live ? (
+                                <Badge tone="good" dot>live</Badge>
+                              ) : null}
                             </div>
-                            <div className="truncate text-xs text-dim">{[r.project ?? "No project", r.batch].filter(Boolean).join(" · ")}</div>
+                            <div className="truncate text-xs text-dim">{[r.project ?? r.ended?.reason ?? "No project", r.batch].filter(Boolean).join(" · ")}</div>
                           </div>
                         </div>
                       </td>
@@ -202,7 +211,7 @@ export function MembersPage({
                         <span title={r.lastSeenAt ? new Date(r.lastSeenAt).toLocaleString() : ""}>{ago(r.lastSeenAt)}</span>
                       </td>
                       <td className="px-3">
-                        <StatusChip status={r.status} />
+                        {r.ended ? <span className="text-muted">{r.ended.at ? `Left ${dateOf(r.ended.at)}` : "Left"}</span> : <StatusChip status={r.status} />}
                       </td>
                     </tr>
                   );

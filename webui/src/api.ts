@@ -108,6 +108,8 @@ export interface ComplianceRow {
   loginOnTime: boolean;
   metHours: boolean;
   status: string;
+  /** Set when the internship is over; null for current members. */
+  ended: { kind: "former" | "terminated"; at: string | null; reason: string | null } | null;
 }
 
 export interface ComplianceReport {

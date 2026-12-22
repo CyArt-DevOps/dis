@@ -153,6 +153,37 @@ function isoWeekday(day) {
     return d === 0 ? 7 : d;
 }
 /**
+ * Members whose internship was terminated and who are really gone. A termination
+ * the bot could not carry out leaves the person in the server, and someone who
+ * joined voice afterwards has come back: both are still current members.
+ */
+async function terminatedMembers(guildId) {
+    const rows = await prisma.termination.findMany({
+        where: { guildId },
+        select: { userId: true, reason: true, createdAt: true, kicked: true, error: true },
+        orderBy: { createdAt: "asc" },
+    });
+    const out = new Map();
+    for (const t of rows) {
+        if (t.kicked || t.error === "Member is no longer in the server.") {
+            out.set(t.userId, { kind: "terminated", at: t.createdAt, reason: t.reason });
+        }
+    }
+    if (out.size === 0)
+        return out;
+    const since = new Date(Math.min(...[...out.values()].map((t) => t.at.getTime())));
+    const later = await prisma.voiceSession.findMany({
+        where: { guildId, userId: { in: [...out.keys()] }, joinedAt: { gt: since } },
+        select: { userId: true, joinedAt: true },
+    });
+    for (const s of later) {
+        const t = out.get(s.userId);
+        if (t && s.joinedAt > t.at)
+            out.delete(s.userId);
+    }
+    return out;
+}
+/**
  * Per-member rule check for one local day: did they join inside the login
  * window, and did they serve the required hours? Members with no session that
  * day are reported absent rather than omitted, which is the whole point — the
@@ -174,9 +205,9 @@ export async function complianceForDay(guildId, day) {
     // Days before tracking began have no data because nothing was recording, so
     // they must not be reported as absences.
     const untracked = Boolean(policy.trackingStartsOn && day < policy.trackingStartsOn);
-    const [members, attendance, sessions, lastSessions] = await Promise.all([
+    const [members, terminated, attendance, sessions, lastSessions] = await Promise.all([
         prisma.member.findMany({
-            where: { guildId, status: { not: "former" } },
+            where: { guildId }, // former interns included: listed with a tag, not judged
             select: {
                 id: true,
                 fullName: true,
@@ -185,8 +216,12 @@ export async function complianceForDay(guildId, day) {
                 project: true,
                 module: true,
                 pod: true,
+                status: true,
+                formerAt: true,
+                formerReason: true,
             },
         }),
+        terminatedMembers(guildId),
         prisma.attendance.findMany({
             where: { guildId, day },
             select: { userId: true, seconds: true },
@@ -251,8 +286,12 @@ export async function complianceForDay(guildId, day) {
         // Mid-day, a shortfall isn't a breach yet — the member is still working.
         // Only call it short once the window has closed and they've disconnected.
         const stillEarning = isToday && (live || now < windowEnd);
+        const ended = terminated.get(m.id) ??
+            (m.status === "former" ? { kind: "former", at: m.formerAt, reason: m.formerReason } : null);
         let status;
-        if (untracked)
+        if (ended)
+            status = ended.kind;
+        else if (untracked)
             status = "untracked";
         else if (!workday)
             status = "off-day";
@@ -281,6 +320,7 @@ export async function complianceForDay(guildId, day) {
             loginOnTime,
             metHours,
             status,
+            ended,
         };
     });
     rows.sort((a, b) => b.seconds - a.seconds);

@@ -6,6 +6,7 @@ vi.mock("../src/services/holidays.js", async (orig) => ({ ...(await orig<object>
 const DAY = "2026-12-15"; // Tuesday, 14:00 IST normally
 const db = {
   member: { findMany: vi.fn() },
+  termination: { findMany: vi.fn(async () => []) },
   attendance: { findMany: vi.fn() },
   voiceSession: { findMany: vi.fn(), groupBy: vi.fn() },
   downtimeWindow: { findMany: vi.fn() },

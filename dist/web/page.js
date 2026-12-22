@@ -130,7 +130,9 @@ var STATUS_PILL = {
   'short-hours':   ['warn', 'short hours'],
   'late-and-short':['bad',  'late + short'],
   'absent':        ['bad',  'absent'],
-  'off-day':       ['off',  'off day']
+  'off-day':       ['off',  'off day'],
+  'former':        ['off',  'former intern'],
+  'terminated':    ['bad',  'terminated intern']
 };
 var BREACH = ['late-login','short-hours','late-and-short','absent'];
 // Status options that only mean something on the compliance tab.
@@ -250,7 +252,7 @@ var views = {
         ['Following rules', tally.compliant],
         ['Breaking rules', tally.breach],
         ['In voice now', tally.live],
-        ['Members', c.rows.length]
+        ['Members', c.rows.filter(function(r){ return !r.ended; }).length]
       ]);
       html += table(['Member', 'Project', 'M/P', 'First join', 'Served', 'Required', 'Last activity', 'Status'],
         rows.map(function(r){

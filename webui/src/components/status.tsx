@@ -59,6 +59,8 @@ export const COMPLIANCE: Record<string, { label: string; tone: Tone }> = {
   absent: { label: "Absent", tone: "bad" },
   "off-day": { label: "Off day", tone: "neutral" },
   untracked: { label: "Not tracked", tone: "neutral" },
+  former: { label: "Former Intern", tone: "neutral" },
+  terminated: { label: "Terminated Intern", tone: "bad" },
 };
 
 export const VIOLATION_STATUSES = ["late-login", "short-hours", "late-and-short", "absent"];
