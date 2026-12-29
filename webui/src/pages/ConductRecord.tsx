@@ -59,7 +59,7 @@ interface WarningRow {
 }
 
 /** Warnings the Manager asked to show without record numbers or empty delivery, acknowledgement and explanation rows (29 Dec 2026). */
-const PLAIN_WARN_IDS = new Set([1350001, 1350002]);
+const PLAIN_WARN_IDS = new Set([1350001, 1350002, 1350003]);
 
 /** Only while nothing was sent: once a delivery or acknowledgement is recorded, the rows show again. */
 function hidesTrail(w: { id: number; delivery: string[]; acknowledgementState: string }): boolean {
