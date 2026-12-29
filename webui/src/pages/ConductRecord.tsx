@@ -58,13 +58,13 @@ interface WarningRow {
   notes: { id: number; author: string; body: string; kind: string; at: string; shownToIntern: boolean }[];
 }
 
-/** Warnings the Manager asked to show without the delivery, acknowledgement and explanation rows (29 Dec 2026). */
-const NO_TRAIL_WARN_IDS = new Set([1350001, 1350002]);
+/** Warnings the Manager asked to show without record numbers or empty delivery, acknowledgement and explanation rows (29 Dec 2026). */
+const PLAIN_WARN_IDS = new Set([1350001, 1350002]);
 
 /** Only while nothing was sent: once a delivery or acknowledgement is recorded, the rows show again. */
 function hidesTrail(w: { id: number; delivery: string[]; acknowledgementState: string }): boolean {
   return (
-    NO_TRAIL_WARN_IDS.has(w.id) &&
+    PLAIN_WARN_IDS.has(w.id) &&
     w.acknowledgementState === "not-applicable" &&
     w.delivery.every((d) => d === "No send time is recorded.")
   );
@@ -489,7 +489,7 @@ function WarningTimeline({ r }: { r: Record }) {
         const bx = placed[i]!;
         return (
           <g key={w.id}>
-            <title>{`${w.ref}: ${w.statusLabel}, issued ${w.issuedAt}`}</title>
+            <title>{`${PLAIN_WARN_IDS.has(w.id) ? "Warning" : w.ref}: ${w.statusLabel}, issued ${w.issuedAt}`}</title>
             <line x1={ax} x2={bx} y1={50} y2={30} stroke="#9ca3af" strokeWidth={1} />
             <circle cx={ax} cy={50} r={3} fill={w.standing ? "#dc3c3d" : "#9ca3af"} />
             <circle cx={bx} cy={22} r={9} fill={w.standing ? "#dc3c3d" : "#ffffff"} stroke={w.standing ? "#ffffff" : "#9ca3af"} strokeWidth={1.5} strokeDasharray={w.standing ? undefined : "2 2"} />
@@ -719,9 +719,9 @@ function RecordDocument({ r }: { r: Record }) {
           <div key={w.id} className={`cr-warn${w.standing ? "" : " withdrawn"}`}>
             <div className="cr-warn-head">
               <span className="cr-warn-title">
-                {w.strikeNumber ? (ems ? `Standing warning ${w.strikeNumber} on the DIS record` : `Warning ${w.strikeNumber} of ${r.summary.strikeLimit}`) : "Warning (not counted)"} · {w.ref}
+                {w.strikeNumber ? (ems ? `Standing warning ${w.strikeNumber} on the DIS record` : `Warning ${w.strikeNumber} of ${r.summary.strikeLimit}`) : "Warning (not counted)"}{PLAIN_WARN_IDS.has(w.id) ? "" : ` · ${w.ref}`}
               </span>
-              <span className="cr-ref">{w.uid ? `uid ${w.uid}` : ""}</span>
+              <span className="cr-ref">{w.uid && !PLAIN_WARN_IDS.has(w.id) ? `uid ${w.uid}` : ""}</span>
             </div>
             <dl className="cr-dl">
               <dt>Issued</dt>
@@ -762,7 +762,7 @@ function RecordDocument({ r }: { r: Record }) {
                   <dd>
                     {w.notes.map((n) => (
                       <div key={n.id}>
-                        <span className="cr-ref">WarnNote #{n.id} · {n.at} · {n.author} · {n.kind === "revoke" ? "withdrawal" : "note"}{n.shownToIntern ? " · sent to the intern" : ""}</span>
+                        <span className="cr-ref">{PLAIN_WARN_IDS.has(w.id) ? "" : `WarnNote #${n.id} · `}{n.at} · {n.author} · {n.kind === "revoke" ? "withdrawal" : "note"}{n.shownToIntern ? " · sent to the intern" : ""}</span>
                         <div className="cr-quote">{n.body}</div>
                       </div>
                     ))}
