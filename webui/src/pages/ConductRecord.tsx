@@ -58,6 +58,18 @@ interface WarningRow {
   notes: { id: number; author: string; body: string; kind: string; at: string; shownToIntern: boolean }[];
 }
 
+/** Warnings the Manager asked to show without the delivery, acknowledgement and explanation rows (29 Dec 2026). */
+const NO_TRAIL_WARN_IDS = new Set([1350001, 1350002]);
+
+/** Only while nothing was sent: once a delivery or acknowledgement is recorded, the rows show again. */
+function hidesTrail(w: { id: number; delivery: string[]; acknowledgementState: string }): boolean {
+  return (
+    NO_TRAIL_WARN_IDS.has(w.id) &&
+    w.acknowledgementState === "not-applicable" &&
+    w.delivery.every((d) => d === "No send time is recorded.")
+  );
+}
+
 interface EmsWarning {
   id: number;
   subject: string;
@@ -734,12 +746,16 @@ function RecordDocument({ r }: { r: Record }) {
                   </dd>
                 </>
               ) : null}
-              <dt>Delivery</dt>
-              <dd>{w.delivery.map((x) => <div key={x}>{x}</div>)}</dd>
-              <dt>Acknowledgement</dt>
-              <dd>{w.acknowledgement}</dd>
-              <dt>Intern's explanation</dt>
-              <dd>{w.explanation}</dd>
+              {hidesTrail(w) ? null : (
+                <>
+                  <dt>Delivery</dt>
+                  <dd>{w.delivery.map((x) => <div key={x}>{x}</div>)}</dd>
+                  <dt>Acknowledgement</dt>
+                  <dd>{w.acknowledgement}</dd>
+                  <dt>Intern's explanation</dt>
+                  <dd>{w.explanation}</dd>
+                </>
+              )}
               {w.notes.length ? (
                 <>
                   <dt>Staff notes</dt>
